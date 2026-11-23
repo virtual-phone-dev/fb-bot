@@ -1,0 +1,100 @@
+
+### **Ce dont ton robot a besoin**
+
+| Élément                 | Utilité                              |
+| ----------------------- | ------------------------------------ |
+| Page ID                 | Identifier ta Page                   |
+| Page Access Token       | Autoriser les publications           |
+| `pages_manage_posts`    | Publier sur la Page                  |
+| `pages_read_engagement` | Accéder aux informations nécessaires |
+| `pages_show_list`       | Récupérer tes Pages                  |
+
+
+
+
+Ensuite, nous ajouterons ces permissions
+- pages_show_list
+- pages_read_engagement
+- pages_manage_posts
+Elles permettront à ton robot de récupérer ta Page et d'y publier
+
+
+
+
+
+
+
+
+
+
+pour envoyer le token
+
+me/accounts?fields=name,id,access_token
+
+
+. Ce que tu dois vérifier dans ton portefeuille
+Pour ton robot de publication automatique, vérifie ces éléments :
+- Ton portefeuille Business possède ou a accès à la Page.
+- Ton utilisateur système a accès à cette Page.
+- Ton application est installée pour cet utilisateur système.
+- Les autorisations nécessaires sont accordées, notamment pages_manage_posts, pages_read_engagement et pages_show_list.
+
+
+J'ai deux questions pour comprendre ta configuration
+1. Le compte que tu viens d'ajouter comme administrateur est-il :
+- A. Un compte Facebook personnel ajouté directement à la Page.
+- B. Un compte ajouté dans le portefeuille Business.
+2. La Page Facebook que tu veux utiliser appartient-elle déjà à ton portefeuille Business ?
+- Oui.
+- Non.
+- Je ne sais pas.
+Avec ces deux réponses, je pourrai te guider dans la bonne procédure sans te faire recommencer la génération de ton token permanent.
+
+
+https://graph.facebook.com/vXX.X/oauth/access_token?grant_type=fb_exchange_token&client_id=APP_ID&client_secret=APP_SECRET&fb_exchange_token=TOKEN_TEMPORAIRE
+
+https://graph.facebook.com/v27.0/oauth/access_token?grant_type=fb_exchange_token&client_id=3757508821055263&client_secret=da3f9fca40a7fd5f15ccb5885fa672bd&fb_exchange_token=EAA1ZAbzKE9x8BTByrWp58m1lC3BEI4KfgyRLmn3S9XRXIAXuFT4RnVLl5vOhmaMXcm31uSZAPxVEzjhO2F4LSc5Yq00yLkccWOq04tEjmtuRIkh4XAPMmO0sdK4Y7jF9JYyFDN9gjZCchbdxivoMSRXWZBiKKZBbXfO3YJGJPoyCuS4ZBb3JmeM0rNjN9bdrJ12gXxvnPTOGhUooyRfBNAsETvtrr9RmHy1BOZAu9RxRIJMQjsipAaTXkwqU8OHYVJZAnaIi123ksppp5BEz7XfrJiDgZBPQ3
+
+
+
+mon token longue duree
+
+EAA1ZAbzKE9x8BTCoaHqeFVfveV8qlpHEBwWhkKKbkXrWOYYMxVQ3s22oExCI7VCd1qa78AMa9hdC82mZABcW9noFEAZA9voqncjdpOZBwHdP1LUwU2ExfExqZCAMWIYK9gyR0S3u5lpiEHAmUfg6lmZAhfHOZCzEzHiWs74VIGHo0ZBRCaZA262cTyZBfJadmaeBTywYz6ZCAVM9mr6sPkn
+
+
+
+le truc, en faite, 
+sur chaque page, jai publie minimum 30 nouveau artistes, maintenant je publie aussi tout les anciens qui ont liker le post quon a fait pour eux la veille.
+donc je reflechi aux champs ou qu'on va mettre pour eux dans sqlite, ou json, ce qui sera le mieux.
+tout en sachant que tout le temps je modifie, par exemple, je peux vouloir modifier le nom de l'artiste (rarement), ou vouloir modifier les phrases, si ya une faute
+par exemple, ou si cest pas bien dit.
+
+et pour un debut , chaque ancien, je met 3 contenus (ca peut etre des photos comme des videos)
+
+aussi, chaque contenu, aura plusieurs phrases, et je vais tout le temps ajouter de  nouvelles phrases. car si l'artiste n'a pas encore publier de nouveaux trucs, on doit le publier tout les jours. donc, on le publie tout les jours, mais on change juste la maniere de dire, on change juste une nouvelle phrase, meme si cest la meme photo ou video
+
+donc le robot, on lui dira publie tout les artistes qui sont dans cette liste , sur la page 001
+
+
+tout les jours je doit changer, et modifier . exclure les artistes qui n'ont pas respecter, laisser dans la liste ceux qui ont respecté.
+il arrive souvent qu'un artiste revient apres 2 ou 3 jours, je doit modifier pour l'ajouter, par exemple, en mettant 0 par 1
+pour modifier tout le temps ca, sqlite ou json, lequel est mieux 
+
+	
+	
+C:\autres logiciels\blue music\Ce que tu aimerais voir, je vais te montrer ça.mp4
+C:\autres logiciels\blue music\
+C:\autres logiciels\blue music\907086889_1719826973478274_3772326420635512085_n.jpg
+
+
+
+PHOTOS = [
+    r"C:\autres logiciels\blue music\907086889_1719826973478274_3772326420635512085_n.jpg",
+    r"C:\autres logiciels\blue music\864436388_1765909348871410_2200934313887964989_n.jpg",
+    r"C:\autres logiciels\blue music\476941588_936153312000154_3373879127752486477_n.jpg"
+]
+
+
+
+
+	
