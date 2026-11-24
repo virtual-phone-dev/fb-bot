@@ -97,4 +97,186 @@ PHOTOS = [
 
 
 
-	
+
+
+
+
+
+
+mes tokens , delivrer le 23-11-2026
+
+
+
+
+==== Query
+  curl -i -X GET \
+   "https://graph.facebook.com/v27.0/me/accounts?fields=name%2Cid%2Caccess_token&access_token=<access token sanitized>"
+==== Access Token Info
+  {
+    "perms": [
+      "email",
+      "read_insights",
+      "pages_show_list",
+      "business_management",
+      "pages_read_engagement",
+      "pages_manage_metadata",
+      "pages_read_user_content",
+      "pages_manage_posts",
+      "pages_manage_engagement",
+      "facebook_creator_marketplace_discovery",
+      "facebook_branded_content_ads_brand",
+      "public_profile"
+    ],
+    "user_id": 2127116238169494,
+    "app_id": "3757508821055263"
+  }
+==== Parameters
+- Query Parameters
+
+
+  {
+    "fields": "name,id,access_token"
+  }
+- POST Parameters
+
+
+  {}
+==== Response
+  {
+    "data": [
+      {
+        "name": "Hirondelle France",
+        "id": "1368933976309772",
+        "access_token": ""
+
+EAA1ZAbzKE9x8BTEMZAIrjH5RxNkVLRmArLmuCATpUqGFb8dDuZBQeho7xzFhVdWVXqyLm36inr3IICpFV8ygIh8xwgjR1xhWj3nhmOZA1hfOPcd55jaXZAKcfkoCFfhdYjtZAkalW9h7d5B5eXkSN19fhnjedT5ZBgZAZBgwPeLALxVxOjIyjt46bRSaChlye47yBOm8lWFsHpHKOo5u2htdI
+
+
+        "name": "Theresa Music Cameroun",
+        "id": "1307338359129907",
+        "access_token": "EAA1ZAbzKE9x8BTE5BmC0cef45qlUFTPkiguEI8lZBGC5m0GYr6CdM8RObd7ghDZA01YbLCcIzvGfNMknjcQcOAd7OTXrm4EhOeKEUm0nzMIoZBh4bgjE7W3Aq3sNcipB7Azve6IgXJYWvXjZBhomjPUZAs11tyUjswJZCQ3hzkWkW6ryBMazZC33gR5vA8nBxTIIZBiD5jBeTuOmr9q73xFna"
+      },
+      {
+        "name": "Blue Music France",
+        "id": "1340652439129232",
+        "access_token": "EAA1ZAbzKE9x8BTA7hBQsoHwCcXJAfNNwPiwmoQZBZAaJ7YkXTB9dCDcJuOnFCPX5r3ZAKHScidF8dcLtPwBREpUhADpFcr5m1LYfnk2XOrPDij38uuDUZAuX2LgbmsMQ2hhCiagAXlQFGVELOp0PPer6BbliALxKjRVWtEX3ITaZBZAesqrSvZAhsGws3CBZChTF7j8ByllVVwys4j6WduMZC7"
+      },
+      {
+        "name": "Theresa Music Côte d'Ivoire",
+        "id": "1178777121995700",
+        "access_token": "EAA1ZAbzKE9x8BTAer393wTbcszfw0ZBXxN8IoMgSTZCHEqsSg6xVCocdGcZCV5UNkaz7V56yGHQIf5MzKO4h6nuuXBNYxJdpp1ORnEvPwTRtVrcobf5U69gD9xVZAIxQNyLAEhDcYY7nMs5ZBdlkYkLH34acdyYJPpfHTj3GnQGE1lB39Rc9aEvfm5YpI0KRzAZCmWLzzk1U1f9Ha2UslBv"
+      },
+      {
+        "name": "Theresa Music",
+        "id": "1172005999339319",
+        "access_token": "EAA1ZAbzKE9x8BTE0LXRt4nbH5wdwsOx3H04UNNNZAvRAZBsiFTG1JZA63u89eHjxP3aUNCFsjllf3s2oUJEYDKhwGWOJpE6LfoTFhPGgyn9FiLZCjZBHCnZCUZCBhqk8pDBos0E0iR2eZBcRCAegIHQpgSGZAg03q7TOYSZA3E79rZA9yH1fvEMb2Kij8wdud2TzZC55kyeZAb1NCQkEQVFXaTjQvp"
+      },
+      {
+        "name": "Blue Music",
+        "id": "1258504357346485",
+        "access_token": ""
+
+
+EAA1ZAbzKE9x8BTMefWvzb8cBNiDYMEA79zKhKZAQZBQLZBGNPzcDL03CT1XO0pm6rtvJ5Efi6ndvv9aezERB7VEjF4gC5lec1rcfr7ZBhmuGrB19I6ZAHXLMNoWMfYGorLEEtoonaHhQxx0ADvU9d9eVyMAfsey7DTEaYClJe8mDZC0uLbvV8JD8wPZCvEKslLbbBNOkzvrqx804Io0El4hP
+
+
+        "name": "Theresa Music RDC",
+        "id": "1246122731913921",
+        "access_token": "EAA1ZAbzKE9x8BTNospmli4PJWbNn7ZAY2ntorJz7ysUeoiLtZCT8PKZAM1bfaJSzuRPavZBYiD1bXuWnZCKlgZBpZBwn1fauZBhaM4msKzjPW8x7ZCCKFnWyFGBRPHTlemzxvNfAJKtEZBm4iIVy7cUAeqTrxx3Q8k9YDr4kYfDeKgmYZAJHv3gMH5Tqfs7oG3K6UaQ4V5QYiXdEJz8Nbg07WIR8"
+      },
+      {
+        "name": "Blue Music Moçambique",
+        "id": "1305751552613796",
+        "access_token": "EAA1ZAbzKE9x8BTBWUmd7o6T14PotmEaFIJz1C7pedjspUr0pzrR6wZCv4x36La4BMS6rkVy1US3q2Yf79ISkLzMuMAynYm8npxtFJztr3d3wzDlImYdFK2ByAD2ZCrvs2cZAfI0pq06VwQJXD9SRWYuogATfY0owJ05aBGiZCCbbR0SVncDhcFLZBA7GtfZBZA7AHF71ZB2Lt88frZBRvajkTN"
+      },
+      {
+        "name": "Blue Music Zambia",
+        "id": "1205156986020863",
+        "access_token": "EAA1ZAbzKE9x8BTP3SjZCine5XXBX1IquUnM5iKycQ7IGKgsqYXp0aiIDZBu54mdPDaFRZBl0MsjPgK4YV3n6vOhVZClLm6Mb8z5Flc01R0BqhjHIMjRZANPnLZCEXs5yPJgcZB5SZAqWo9hiAv4kf0cqPYZC1On3Cuc4r6WMH8AZCV4HZCakDQbpe4MSW0OYf1BZCHxZAAVRZBMHRNCMA4c2F7aDtec"
+      },
+      {
+        "name": "Blue Music Colombia",
+        "id": "1219971721205700",
+        "access_token": "EAA1ZAbzKE9x8BTIlR8O35ZC2a0BZALXDoRuR5dHj6PL1gYJ8hvnzRjBvqkqJnKGuLrnN9u7d13CwRLEZBnWvTnZA1SiwMcwykSRWZCZBPYwiQ7tRAPAQZBz7HWjTLbATzAg8tgDeurDmZA1LWlkJsZBobdYwrJLeLzXeu42fijd7ZAQefbuoTY18YZCGknV6p85czaZAZAvbZAhcdgAwAek0xQmG9gz"
+      },
+      {
+        "name": "Blue Music Centrafrique",
+        "id": "1313520578504698",
+        "access_token": "EAA1ZAbzKE9x8BTI5m4LqifKFibyPZCTRZBJD2NGCygG1Kz65Kd4mf37bMBKIDGllvDZCsuRLMJzZAYqLCQXXlbyEe1DDVfFgi4Xg4IeG4ePKBaipiESP1bvzGyNefBcZB0vJNkcAawmliSFVw6009ysKP6jbZBUVlKOpmV5AtvI3B1SCP0i8c1LlP8KOTkZAWSabcj2tbVAtgEGoHsu7C36d"
+      },
+      {
+        "name": "Blue music Brasil",
+        "id": "1266044266590227",
+        "access_token": "EAA1ZAbzKE9x8BTNR0skstGQ1pDT48nDh8E2PdjPu2BuiBuWwN9OREaCQdeCUKC2vy06TwpLUL7EvqmhzpSfe5FF7VZA6iYVxLTfaZBrZAyk0q6IEHHynTiJDYz8hzjtUZBTtXCZBHHk607R8N68pF4A18rjEAeFet9IEZAqKMToDfsKH5Ny4KNKmCJJLWuGkhVOXY8tzWQMj4xOPdfdkHpt"
+      },
+      {
+        "name": "Blue Music Angola",
+        "id": "1327425700443447",
+        "access_token": "EAA1ZAbzKE9x8BTIV8WX3y9OJXPMoY8C5aKTUquvikfujl6GbBTzOCE2sDNA9b05jgEcmLFFS6tqzJw5e9e0phWmGqu1kKXK7jhNZAxsEc9cctibPZB48BzBHXUPy6D2PxgMH97rlZAQ2BiMD9sGuoZCzHEJNd25tKgQYFDVnyhLLgvsUU3Ivu6f2OlO0WK0ZAY75o6ECaBoyX7LPJr7O0S"
+      },
+      {
+        "name": "Blue Music Nigeria",
+        "id": "1188013121069904",
+        "access_token": "EAA1ZAbzKE9x8BTDboXjdRmiMmnm1WIGhpEstyEvtR1rRKD83eCM5DkHB27IsHX47esRF6IEm0Gvv16VoKMVr8ZAy6V46Po692KxLDawcEfvio8uvuRi1QIL4rFMRlfKzNtrkNjBZAC8faaF5ULuFEZA151WnaZAsjswXmPvq9OLRZCc2JsOzP6PUxEEG8jGZAsMv8SPHoeRKAokBPwbj2Cn"
+      },
+      {
+        "name": "Blue Music Venezuela",
+        "id": "1187378041130934",
+        "access_token": "EAA1ZAbzKE9x8BTLAfZAZAXu6lEZANIvI77Ya2ek7mHBUR0rtEE7Y7ZC79ZCppCPMv4jDvLs6JBX9mMvGmumzuUFTFFK9WTVirYe0KQKejhQFF7ubXziMTlWCtSju93qAjMO4gKW3IfeuNyH58AOMJrV7yZAFdS6eEZCAc9qp5Q1YrJEF3a15kmegTDvgMZB9aBnlmnvGhxaKFPHKrjs7SXeQG"
+      },
+      {
+        "name": "Blue Music México",
+        "id": "1200372699829230",
+        "access_token": "EAA1ZAbzKE9x8BTH2YqulqFbujPQb51ZA4j1PK3aZCV8wmSXbax1LoqBzp9J8WcPUGTwVuglb6R6ICYF2dePUFYeCKFj4Fchte6KElnqDykPWGcWZCHo35MUxgruosMqbZCUWiD1ZC8EMf9JAbwybXzd9B1ZCQ7d7JClENfXQtoo3G3WRtoUC6LX7hYwiLGCdmz2nD5K5QiGAtd0Ga9eIubu"
+      },
+      {
+        "name": "Blue Music Gabon",
+        "id": "1245126342025275",
+        "access_token": "EAA1ZAbzKE9x8BTHKvShZC1ipaJD6pIJB5WVG6iipVDIZC6dXFq8QZAUZAHbre65i1hSDM1ZCVcKFpxP6p179SLjIkedik0fw4QZBb2yxc1usFMDiCwc3ZAHtjrpKg7n8tt0UK9T48Qu9WfbwogKynrsT2JkrgC9I7RT7dpiuNYSD5AwAnC8r8deCdDILDunLtkHu1AFI9gDm9hVY4yrRhxiW"
+      },
+      {
+        "name": "Theresa Music France",
+        "id": "1152430841296352",
+        "access_token": "EAA1ZAbzKE9x8BTHx4EZA7F0sik5ZBogJrn0W1X4slUhprOiITz8weVzttglZBcXomGjQRhSQhVxNWWBgEq5JZB28ZCvgZB8WSuHMaNm179hctE8yozEXpvsEZCCwbbV7ZCJoQ2pOA018SvMeVZCeSSW9sVB5gmw2OvgMOSYExzuDvNwZA2lCL3vkUN6j0YVvVMOG8mI9uQIuC6ZCf7QXoTQAwTB8"
+      },
+      {
+        "name": "Blue Music Bénin",
+        "id": "1260817910442229",
+        "access_token": "EAA1ZAbzKE9x8BTJOtq41ykWODpUlZALTsNZAMGNKUPxy1ropduJo5WeRZCZCrk4O1NW6GOj8JtZCRp0U4BxYQ3I35SjZB7VXwsZA2gO0HymAg1VykeP4H0aew5NognMNccTlNfSaIFPdiZABxS6ZBCkb2irQBujmpCpdEFbBfw2o6NBgGh1RcgW5uLidcgCRdJ7mwcMFeHDGuCRkAHrBOVM0fG"
+      },
+      {
+        "name": "Leslie Slam Congo",
+        "id": "1225883040612911",
+        "access_token": "EAA1ZAbzKE9x8BTAMVylJxllVGGDvDdHDLF2TZAqcgOAXwSxgqERW15dv4GVjEKoiY7HTeybUZB6bWjMGYapOo3azdWNjkXEZCnDxfXJw1G15iljIquKmGPpbDJcijn1gyV0ZAfE6zcA8ZC595DkQpxw2V0xDwLXPj9tDclpjsC7gjSm2F6W54y4cHo1ZAS6yZAsFovuTT5wVkHyR4tTWmuWQ"
+      },
+      {
+        "name": "Blue Music Cameroun",
+        "id": "1244926568701175",
+        "access_token": "EAA1ZAbzKE9x8BTMPtOCIYXURxlzn3BslwQlUICftepCcFWoy9CZA6iio1FhYdXsOjuUZCP63FCFjBSejjliEwlBlJcXeOjqA8SZArAnYReNZAhGOBLMMo5pGxu5LjTqveX5bOp4ZBLv9iN2zlgJDgI9l7CfVpO7ZApUZAgBukZBWZAXPZCzQa3b70xqxFQ7ASqD21KvkaPNIavs2HTuhbOZAeVZAr"
+      },
+      {
+        "name": "Blue Music Burkina Faso",
+        "id": "1257269554133145",
+        "access_token": "EAA1ZAbzKE9x8BTKDvbqqOCn9xZCBLzldbDA3xexW6v7AtMrtgHCQP8UROuc6QZAneJeh8dUAFLXYJLEGX5ONOGmZCGDQed6VyJIUgQZByOOBGqZAUuDphh1iaug3txyE1Bc0ecsXFF4sx6ivjgsyMIQLgkeIWXIyTKdaAfMHidLd8hOR7dCUEh5fIU1j5t4gKeKjX37Bj8ZBRJZB35BP8hn6"
+      },
+      {
+        "name": "Blue Music Guinée",
+        "id": "1185331661338811",
+        "access_token": "EAA1ZAbzKE9x8BTNZAZBgXqZAZBHeqtVbNdbp08vf2PB0N41R0pSP4w4ZCs6gfMRiIU5mmlYJHF5lJWN9rDQsAxtueo8kAZC248jPdRdZBNY1GCV2cr9TN1Hmhld8uYecYxlZBfZBLegS6xHb5IZAZBOmyUsSZCZAnyUC2ZCKRvI4wr8q6JMZA95DZBcZChbdFZADNHzO0hylF1Hl3DFlevmqLDqyxPItsBh"
+      },
+      {
+        "name": "Blue Music RDC",
+        "id": "1152714827933578",
+        "access_token": "EAA1ZAbzKE9x8BTDsI5dibX7zYOwzGXxLBMh4zXdUqvZChm7ZCLzDBFwiZBNGyLqCk16usj59evpeqbuzLzmiJAcCCboqPctnSCXV2Ufm8j35TQVnEv2xCXoZAra5sck3PccMnm2LnMR7mZCs1SZAvDL30euGyjnd9eXwsZBPpiDLKUQiqm1BbGgzjNh3a32SSS9ADgTOZC9mRgzZB2dEQolJRK"
+      },
+      {
+        "name": "Theresa Music Congo",
+        "id": "1247844568405037",
+        "access_token": "EAA1ZAbzKE9x8BTO5JB6CVOJTTYgrzWtJfgpobmVIStOjKjfqa51JEbeG8GoTpRZALLkB6QGbXnCDQLDZAIxAesvdpkSsKMrZCCwqaL4icouUP8aNwCUeFgODcffZCZA3m0F9rUq7lCBzYJ3quZBlQ5EaTXEH0CZAjzd2NSYmr05UMPbEkSSOZArWQeZBQ096ZB7FHRH3dda34lmZCWMIZBQl5U9d3"
+      }
+    ],
+    "paging": "--sanitized--"
+  }
+==== Debug Information from Graph API Explorer
+- https://developers.facebook.com/tools/explorer/?method=GET&path=me%2Faccounts%3Ffields%3Dname%2Cid%2Caccess_token&version=v27.0
+

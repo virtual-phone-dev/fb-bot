@@ -1,111 +1,204 @@
 import os
-import cv2
+import time
+import sqlite3
 import requests
-from dotenv import load_dotenv
+from datetime import datetime
 
-load_dotenv()
-
-PAGE_ID = os.getenv("PAGE_ID")
-ACCESS_TOKEN = os.getenv("ACCESS_TOKEN")
-VIDEO_PATH = r"C:\autres logiciels\blue music\cherie.mp4"
-VERSION = "v21.0"
-
-if not PAGE_ID or not ACCESS_TOKEN:
-    raise ValueError("PAGE_ID ou ACCESS_TOKEN manquant dans .env")
-
-if not os.path.isfile(VIDEO_PATH):
-    raise FileNotFoundError(f"Vidéo introuvable : {VIDEO_PATH}")
-
-def verifier_duree_max_60s(chemin_video):
-    cap = cv2.VideoCapture(chemin_video)
-    if not cap.isOpened():
-        raise ValueError(f"Impossible d'ouvrir la vidéo pour lire sa durée : {chemin_video}")
-    fps = cap.get(cv2.CAP_PROP_FPS)
-    frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-    cap.release()
-
-    if fps <= 0:
-        raise ValueError("Impossible de calculer les FPS de la vidéo.")
-
-    duree = frames / fps
-    print(f"⏱️ Durée détectée : {duree:.2f} secondes")
-
-    if duree > 60:
-        raise ValueError(f"❌ ERREUR : La vidéo dure {duree:.1f}s (maximum autorisé : 60s). Change la vidéo !")
-
-    return duree
+DB_PATH = "bm.db"
+VERSION = "v27.0"
+PAUSE_ENTRE_POSTS = 15        # Secondes de pause entre chaque artiste
+VERIFIER_CRENEAU_06H_14H = False # Mets True pour bloquer en dehors de 06h00 - 14h00
 
 def check_response(response, etape):
     try:
         result = response.json()
     except ValueError:
-        raise Exception(f"{etape} : réponse non JSON : {response.text[:1000]}")
+        raise Exception(f"{etape} : réponse non JSON : {response.text[:500]}")
     if not response.ok or "error" in result:
         raise Exception(f"{etape} : {result}")
     return result
 
-session = requests.Session()
-
-try:
-    # 0. VÉRIFICATION LOCALE STRICTE (<= 60s)
-    verifier_duree_max_60s(VIDEO_PATH)
-
-    file_size = os.path.getsize(VIDEO_PATH)
-    print(f"📦 Taille de la vidéo Story : {file_size / (1024 * 1024):.2f} Mo")
-
-    URL_STORIES = f"https://graph.facebook.com/{VERSION}/{PAGE_ID}/video_stories"
-    
+def publier_video(session, page_id, token, video_path, description):
+    url = f"https://graph-video.facebook.com/{VERSION}/{page_id}/videos"   # CORRIGÉ
+    file_size = os.path.getsize(video_path)
 
     # 1. START
-    print("\n[1/3] Initialisation de la Story...")
     start_res = session.post(
-        URL_STORIES,
-        data={"upload_phase": "start", "access_token": ACCESS_TOKEN},
+        url,
+        data={"upload_phase": "start", "file_size": file_size, "access_token": token},
         timeout=60
     )
-    start_data = check_response(start_res, "START STORY")
+    start_data = check_response(start_res, "START VIDEO")
+    upload_session_id = start_data["upload_session_id"]
+    video_id = start_data.get("video_id")
+    start_offset = int(start_data["start_offset"])
+    end_offset = int(start_data["end_offset"])
 
-    video_id = start_data["video_id"]
-    upload_url = start_data["upload_url"]
-    print("Video ID Story :", video_id)
-
-    # 2. UPLOAD
-    print("\n[2/3] Envoi de la vidéo vers ://facebook.com...")
-    with open(VIDEO_PATH, "rb") as video_file:
-        upload_res = session.post(
-            upload_url,
-            headers={
-                "Authorization": f"OAuth {ACCESS_TOKEN}",
-                "offset": "0",
-                "file_size": str(file_size)
-            },
-            data=video_file,
-            timeout=600
-        )
-    upload_data = check_response(upload_res, "UPLOAD STORY")
-    print("Upload terminé :", upload_data)
+    # 2. TRANSFER
+    with open(video_path, "rb") as video:
+        while start_offset < end_offset:
+            video.seek(start_offset)
+            chunk = video.read(end_offset - start_offset)
+            transfer_res = session.post(
+                url,
+                data={
+                    "upload_phase": "transfer",
+                    "upload_session_id": upload_session_id,
+                    "start_offset": start_offset,
+                    "access_token": token
+                },
+                files={"video_file_chunk": ("chunk.bin", chunk, "application/octet-stream")},
+                timeout=600
+            )
+            transfer_data = check_response(transfer_res, "TRANSFER VIDEO")
+            start_offset = int(transfer_data["start_offset"])
+            end_offset = int(transfer_data["end_offset"])
 
     # 3. FINISH
-    print("\n[3/3] Publication de la Story sur la page...")
     finish_res = session.post(
-        URL_STORIES,
+        url,
         data={
             "upload_phase": "finish",
-            "video_id": video_id,
-            "access_token": ACCESS_TOKEN
+            "upload_session_id": upload_session_id,
+            "description": description,
+            "published": "true",
+            "access_token": token
         },
         timeout=120
     )
-    finish_data = check_response(finish_res, "FINISH STORY")
+    check_response(finish_res, "FINISH VIDEO")
+    return video_id
 
-    if finish_data.get("success"):
-        print("\n✅ STORY PUBLIÉE AVEC SUCCÈS ! Va vérifier sur ta page Facebook !")
-        print("Story Video ID :", video_id)
-    else:
-        print("\nRéponse de Meta :", finish_data)
+def publier_photo(session, page_id, token, image_path, description):
+    url = f"https://graph.facebook.com/{VERSION}/{page_id}/photos"   # CORRIGÉ
+    with open(image_path, "rb") as img:
+        res = session.post(
+            url,
+            data={"caption": description, "published": "true", "access_token": token},
+            files={"source": img},
+            timeout=120
+        )
+    data = check_response(res, "PHOTO")
+    return data.get("post_id") or data.get("id")
 
-except Exception as e:
-    print(f"\n{e}")
+def lancer_robot():
+    maintenant = datetime.now()
+    aujourdhui = maintenant.strftime("%Y-%m-%d")
 
-finally:
-    session.close()
+    if VERIFIER_CRENEAU_06H_14H and not (6 <= maintenant.hour < 14):
+        print(f"⏸️ Hors créneau 06h00 - 14h00 (il est {maintenant.hour}h). Arrêt.")
+        return
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    session = requests.Session()
+
+    try:
+        pages = cur.execute("SELECT * FROM pages").fetchall()
+        if not pages:
+            print("⚠️ Aucune page trouvée dans la table 'pages'.")
+            return
+
+        for page in pages:
+            page_code = page["page_code"]
+            page_id = page["page_id"]
+            token = page["access_token"]
+            print(f"\n================ PAGE : {page['nom_page']} ({page_code}) ================")
+
+            # Sécurité anti-token invalide ou modèle
+            if not token or token.startswith("COLLE_") or len(token) < 50:
+                print(f"⚠️ Token invalide ou manquant pour {page['nom_page']} — page ignorée.")
+                continue
+                
+            total = cur.execute(
+                "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1",
+                (page_code,)
+            ).fetchone()[0]
+
+            fait = cur.execute(
+                "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 AND dernier_jour_publier = ?",
+                (page_code, aujourdhui)
+            ).fetchone()[0]
+
+            print(f"📊 Progression de départ : [{fait}/{total}]")
+
+            # Artistes sérieux NON encore publiés aujourd'hui
+            artistes = cur.execute("""
+                SELECT * FROM artistes
+                WHERE page_code = ?
+                  AND serieux = 1
+                  AND (dernier_jour_publier IS NULL OR dernier_jour_publier != ?)
+                ORDER BY rowid ASC
+            """, (page_code, aujourdhui)).fetchall()
+
+            if not artistes:
+                print(f"✅ Tous les artistes sérieux de cette page ont déjà été publiés aujourd'hui ({aujourdhui}).")
+                continue
+
+            for art in artistes:
+                art_id = art["id"]
+                art_nom = art["nom"]
+
+                # 1. Contenu le moins publié
+                contenu = cur.execute("""
+                    SELECT * FROM contenus
+                    WHERE artiste_id = ?
+                    ORDER BY nb_fois_publie ASC, rowid ASC LIMIT 1
+                """, (art_id,)).fetchone()
+
+                if not contenu:
+                    print(f"⚠️ {art_nom} ({art_id}) : aucun contenu trouvé.")
+                    continue
+
+                fichier = contenu["fichier"]
+                if not os.path.isfile(fichier):
+                    print(f"❌ Fichier introuvable : {fichier}")
+                    continue
+
+                # 2. Phrase correspondante
+                phrase = cur.execute("""
+                    SELECT * FROM phrases
+                    WHERE id LIKE ?
+                    ORDER BY nb_fois_utilisee ASC, rowid ASC LIMIT 1
+                """, (f"{contenu['id']}-ph%",)).fetchone()
+
+                if not phrase:
+                    print(f"⚠️ {art_nom} ({contenu['id']}) : aucune phrase trouvée.")
+                    continue
+
+                texte_final = phrase["texte"].replace("@", f"@{art_nom}")
+                print(f"\n🚀 [{fait + 1}/{total}] Publication pour {art_nom} ({contenu['id']} / {phrase['id']})...")
+
+                try:
+                    ext = os.path.splitext(fichier)[1].lower()   # CORRIGÉ
+                    if ext in [".mp4", ".mov", ".avi", ".mkv"]:
+                        post_id = publier_video(session, page_id, token, fichier, texte_final)
+                    else:
+                        post_id = publier_photo(session, page_id, token, fichier, texte_final)
+
+                    cur.execute("UPDATE artistes SET dernier_jour_publier = ? WHERE id = ?", (aujourdhui, art_id))
+                    cur.execute("UPDATE contenus SET nb_fois_publie = nb_fois_publie + 1 WHERE id = ?", (contenu["id"],))
+                    cur.execute("UPDATE phrases SET nb_fois_utilisee = nb_fois_utilisee + 1 WHERE id = ?", (phrase["id"],))
+                    conn.commit()
+                    fait += 1
+                    
+                    #print(f"[{fait}/{total}] SUCCÈS ! {art_nom} publié (ID : {post_id})")
+                    print(f"[{fait}/{total}]") # deja publié
+                    print(f"✅ SUCCÈS ! Publié sur Facebook (ID : {post_id}) — marqué fait pour le {aujourdhui}")
+                    print(f"⏳ Pause de {PAUSE_ENTRE_POSTS}s avant le prochain artiste...")
+                    time.sleep(PAUSE_ENTRE_POSTS)
+
+                except Exception as e:
+                    print(f"❌ [{fait + 1}/{total}] Erreur lors de la publication de {art_nom} : {e}")
+                    if "'code': 368" in str(e) or "1390008" in str(e):
+                        print("🛑 Facebook a bloqué temporairement la page (spam). Arrêt du robot. Réessaie plus tard.")
+                        raise SystemExit
+
+    finally:
+        session.close()
+        conn.close()
+        print("\n🏁 Cycle de publication terminé !")
+
+if __name__ == "__main__":
+    lancer_robot()

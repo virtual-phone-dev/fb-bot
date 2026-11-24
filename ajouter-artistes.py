@@ -1,47 +1,63 @@
 import sqlite3
+from liste_artistes import PAGE_CODE, nouveaux_artistes
 
 DB_PATH = "bm.db"
 
-# 1. Infos de ta page (si déjà enregistrée dans bm.db, ça ne l'écrase pas)
-PAGE_CODE = "page_001"
-NOM_PAGE = "Blue Music Congo"
-PAGE_ID = "1368933976309772"
-TOKEN_PERMANENT = "COLLE_TON_TOKEN_PERMANENT_ICI"
-
-# 2. Infos de la nouvelle artiste Sarah
-NOM_ARTISTE = "Sarah"
-FICHIER_CONTENU = "C:/videos/sarah_1.mp4"   # Mets le vrai chemin de sa vidéo ou photo
-PHRASE_1 = "Découvrez le talent de Sarah 🔥 Force à elle !"
+def prochain_id(cur, table, prefixe):
+    """Retourne prefixe1, prefixe2... le premier ID libre."""
+    n = 1
+    while cur.execute(f"SELECT 1 FROM {table} WHERE id = ?", (f"{prefixe}{n}",)).fetchone():
+        n += 1
+    return f"{prefixe}{n}"
 
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()
 
-# Enregistrer la page si elle n'existe pas encore
-cur.execute("""
-    INSERT OR IGNORE INTO pages (page_code, nom_page, page_id, access_token)
-    VALUES (?, ?, ?, ?)
-""", (PAGE_CODE, NOM_PAGE, PAGE_ID, TOKEN_PERMANENT))
+try:
+    with conn:
+        for art in nouveaux_artistes:
+            base = art["nom"].lower().strip().replace(" ", "-")
 
-# Ajouter Sarah dans artistes (serieux = 1)
-cur.execute("""
-    INSERT INTO artistes (page_code, nom, serieux, dernier_post)
-    VALUES (?, ?, 1, '2000-01-01')
-""", (PAGE_CODE, NOM_ARTISTE))
-sarah_id = cur.lastrowid
+            # 1. Créer ou réutiliser l'artiste avec son ID parlant (ex: 'kmj')
+            row = cur.execute(
+                "SELECT id FROM artistes WHERE page_code = ? AND id = ?",
+                (PAGE_CODE, base)
+            ).fetchone()
 
-# Ajouter son 1er contenu
-cur.execute("""
-    INSERT INTO contenus (artiste_id, fichier, nb_fois_publie)
-    VALUES (?, ?, 0)
-""", (sarah_id, FICHIER_CONTENU))
-contenu_id = cur.lastrowid
+            if row:
+                artiste_id = row[0]
+            else:
+                artiste_id = base
+                cur.execute("""
+                    INSERT INTO artistes (id, page_code, nom, lien_fb, serieux)
+                    VALUES (?, ?, ?, ?, 1)
+                """, (artiste_id, PAGE_CODE, art["nom"], art["lien_fb"]))
 
-# Ajouter sa 1re phrase
-cur.execute("""
-    INSERT INTO phrases (contenu_id, texte, nb_fois_utilisee)
-    VALUES (?, ?, 0)
-""", (contenu_id, PHRASE_1))
+            # 2. Ne pas ré-ajouter la même vidéo
+            deja = cur.execute(
+                "SELECT id FROM contenus WHERE artiste_id = ? AND fichier = ?",
+                (artiste_id, art["fichier"])
+            ).fetchone()
+            if deja:
+                print(f"⏭️ {art['nom']} : cette vidéo existe déjà ({deja[0]}), ignorée.")
+                continue
 
-conn.commit()
-conn.close()
-print(f"✅ Sarah ajoutée avec succès (ID artiste : {sarah_id}, ID contenu : {contenu_id}) !")
+            # 3. Créer kmj-ct1
+            contenu_id = prochain_id(cur, "contenus", f"{artiste_id}-ct")
+            cur.execute("""
+                INSERT INTO contenus (id, artiste_id, fichier, nb_fois_publie)
+                VALUES (?, ?, ?, 0)
+            """, (contenu_id, artiste_id, art["fichier"]))
+
+            # 4. Créer kmj-ct1-ph1 (table phrases à 3 colonnes : id, texte, nb_fois_utilisee)
+            phrase_id = prochain_id(cur, "phrases", f"{contenu_id}-ph")
+            cur.execute("""
+                INSERT INTO phrases (id, texte, nb_fois_utilisee)
+                VALUES (?, ?, 0)
+            """, (phrase_id, art["phrase"]))
+
+            print(f"✅ {art['nom']} -> ID: {artiste_id} | Contenu: {contenu_id} | Phrase: {phrase_id}")
+finally:
+    conn.close()
+
+print("\n🎉 Enregistrement terminé dans bm.db !")
