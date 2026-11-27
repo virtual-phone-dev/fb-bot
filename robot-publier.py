@@ -4,6 +4,13 @@ import sqlite3
 import requests
 from datetime import datetime
 
+import importlib.util
+spec = importlib.util.spec_from_file_location("config_musique", "config-musique.py")
+config_musique = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(config_musique)
+ancien = config_musique.ancien
+
+
 DB_PATH = "bm.db"
 VERSION = "v27.0"
 PAUSE_ENTRE_POSTS = 15        # Secondes de pause entre chaque artiste
@@ -111,26 +118,42 @@ def lancer_robot():
                 print(f"⚠️ Token invalide ou manquant pour {page['nom_page']} — page ignorée.")
                 continue
                 
+                
+                
+            if ancien == 0:
+                filtre_mode = "AND ancien = 0"
+            elif ancien == 1:
+                filtre_mode = "AND ancien = 1"
+            elif ancien == 2:
+                filtre_mode = ""
+            else:
+                print(f"❌ Valeur invalide dans config-musique.py : ancien = {ancien} (mets 0, 1 ou 2).")
+                return
+
             total = cur.execute(
-                "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1",
+                f"SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 {filtre_mode}",
                 (page_code,)
             ).fetchone()[0]
 
             fait = cur.execute(
-                "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 AND dernier_jour_publier = ?",
+                f"SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 {filtre_mode} AND dernier_jour_publier = ?",
                 (page_code, aujourdhui)
             ).fetchone()[0]
 
-            print(f"📊 Progression de départ : [{fait}/{total}]")
+            print(f"📊 Progression de départ (ancien={ancien}) : [{fait}/{total}]")
 
             # Artistes sérieux NON encore publiés aujourd'hui
-            artistes = cur.execute("""
+            artistes = cur.execute(f"""
                 SELECT * FROM artistes
                 WHERE page_code = ?
                   AND serieux = 1
+                  {filtre_mode}
                   AND (dernier_jour_publier IS NULL OR dernier_jour_publier != ?)
-                ORDER BY rowid ASC
+                ORDER BY ancien DESC, rowid ASC
             """, (page_code, aujourdhui)).fetchall()
+            
+            
+
 
             if not artistes:
                 print(f"✅ Tous les artistes sérieux de cette page ont déjà été publiés aujourd'hui ({aujourdhui}).")
@@ -191,6 +214,7 @@ def lancer_robot():
 
                 except Exception as e:
                     print(f"❌ [{fait + 1}/{total}] Erreur lors de la publication de {art_nom} : {e}")
+                    
                     if "'code': 368" in str(e) or "1390008" in str(e):
                         print("🛑 Facebook a bloqué temporairement la page (spam). Arrêt du robot. Réessaie plus tard.")
                         raise SystemExit
