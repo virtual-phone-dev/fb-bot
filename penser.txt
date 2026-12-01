@@ -30,6 +30,46 @@ bon, jai deja creer un autre compte developpeur avec mon autre compte, jai aussi
 
 
 
+toi tu as besoin dans ta vie d'une personne qui va te payer la maintenance de ta carcasse,
+l'organisation mondiale a besoin des gens loyal, donc c'est du gagnant-gagnant.
+
+si tu n'est plus loyal, l'organisation te brule
+
+
+
+
+
+
+quand je me demotive, je dis toujours "frere, si tu ne veux pas travailler, ferme ta page". aussitot, je me remets au travail
+
+
+
+
+
+
+
+le paradis n'existe pas car le dieu egoiste deviendrait fou a voir des millions des gens qui ont les meme tête (comme dans un film d'horreur)
+
+
+
+
+
+
+
+les humains ne fabriquent pas le sel, ils prennent le sel que le dieu egoiste a fabriquer et apres ils font leur petit bricollage dessus.
+
+Meme chose pour l'eau, ils prennent l'eau que le dieu egoiste a fabriquer et apres ils font leur petit bricollage dessus. et ils vont dire: Compagnie d'eau pure.
+et ils vont presenter: une bouteille d'eau minérale
+
+
+
+
+
+
+
+
+
+
 tu sens que cest une secte qui a juste bien reussi.
 cest ecrit dans leur bible que les femmes ne peuvent pas enseigner. le pasteur doit etre obligatoirement un homme.
 
@@ -1270,90 +1310,6 @@ Les enquêtes menées sur place révèlent que certains jeunes Ata commencent au
 
 
 
-
-
-C'est une excellente analyse technique. La raison pour laquelle votre robot Playwright ne trouve presque rien au Brésil avec vos mots-clés actuels est simple : les Brésiliens n'utilisent pas du tout les mêmes expressions que le reste du monde pour annoncer une sortie musicale.
-Le marché du Rap, Trap, et Trap/Funk brésilien (les styles qui génèrent le plus de volume d'artistes émergents) utilise un argot et des codes très spécifiques. Si vous cherchez "vídeo clipe disponível", vous passez à côté de 95 % des artistes, car cette phrase fait trop formelle pour eux.
-Pour débloquer immédiatement votre base de données lusophone, ajoutez ces mots-clés ultra-ciblés "Brésil" dans votre script Playwright :
-
-1. Le mot magique : "Lançamento" (Sortie)
-
-C'est le terme roi au Brésil pour annoncer une nouveauté. [1] (https://www.youtube.com/watch?v=ExJiEFJBcrE)
-• "lançamento" (Simple et obligatoire)
-• "lançamento quente" (Très utilisé par les labels indépendants)
-• "música nova" ou "som novo" [1] (https://www.youtube.com/watch?v=ExJiEFJBcrE), [2] (https://www.instagram.com/reel/DZs1NDkxmCb/)
-
-2. Le vocabulaire de la rue et des clips (Trap / Funk)
-
-Les artistes brésiliens émergents utilisent ces expressions exactes dans leurs descriptions Instagram, TikTok ou YouTube :
-• "clipe oficial" (Ils écrivent rarement "vídeo clipe", ils disent juste clipe)
-• "já disponível" (Au lieu de disponível, ils ajoutent toujours le já)
-• "assista agora" (Regardez maintenant)
-• "saiu o clipe" (Le clip est sorti)
-• "escute agora" (Écoutez maintenant) [1] (https://www.youtube.com/playlist?list=PL_Q15fKxrBb7orVnAhCydEl7cRWRrIb7e), [2] (https://www.youtube.com/watch?v=ExJiEFJBcrE)
-
-3. L'argot du buzz musical brésilien
-
-Les petits artistes mettent souvent ces mots dans leurs tags ou légendes pour être trouvés :
-• "pesado" (ex: "beat pesado" ou "som pesado", équivalent de "gros son")
-• "na pista" (Signifie que le morceau est sorti et disponible partout)
-• "mandrake" / "favela venceu" (Tags de ralliement des artistes indépendants dans le Funk/Trap) [1] (https://www.youtube.com/watch?v=ExJiEFJBcrE), [2] (https://www.instagram.com/popular/trending-songs-in-brazil/)
-
-Mettez à jour votre liste de robots comme ceci :
-
-python
-# Ajoutez ces lignes spécifiques pour le Brésil :
-"clipe oficial", "lançamento", "já disponível", "saiu o clipe", "música nova", "som novo", "assista agora", "na pista"
-Utilisez le code avec précaution.
-Avec ces ajustements, votre robot va arrêter de chercher des termes trop scolaires et va commencer à scanner le vrai langage des studios brésiliens. Vos compteurs d'artistes lusophones vont grimper en flèche dès la prochaine rafale ! [1] (https://www.instagram.com/popular/trending-songs-in-brazil/)
-Si vous le souhaitez, nous pouvons ajuster la structure de recherche de votre script pour cibler des hashtags brésiliens spécifiques comme #TrapBR ou #FunkBR afin de saturer votre base de données lusophone. Qu'en pensez-vous ? [1] (https://www.youtube.com/watch?v=ExJiEFJBcrE)
-
-
-
-
-
--maintenant pour les anglophones, le nigeria
-
-
-
-Pour le Nigeria, la dynamique est encore plus spécifique. Le Nigeria est la capitale mondiale de l'Afrobeat (ou Afrobeats). Les artistes indépendants et émergents de Lagos ou d'Abuja n'utilisent pas de phrases de dictionnaire comme "Official video available". Ils utilisent le Pidgin nigérian (l'argot local) et des codes ultra-urbains pour annoncer leurs morceaux.
-Si vous gardez des termes trop classiques, votre robot Playwright va rater la mine d'or des jeunes talents qui sortent des projets tous les jours sur Instagram, TikTok ou YouTube [5.1].
-Pour faire exploser votre compteur d'artistes anglophones au Nigeria, injectez ces mots-clés exacts dans votre script :
-
-1. L'argot nigérian du lancement (Le Pidgin)
-
-C'est le langage de la rue et des studios à Lagos. Tout le monde écrit comme ça pour annoncer un clip :
-• "out now" (Le terme numéro 1 absolu, incontournable au Nigeria)
-• "e don drop" ou "don drop" (Signifie "c'est sorti / ça a fuité", ultra-populaire en Pidgin)
-• "new music alert"
-• "jam of the week" (Ils appellent un bon morceau un "jam")
-
-2. Le vocabulaire du buzz Afrobeat
-
-Les artistes indépendants utilisent ces expressions pour montrer que leur son est lourd :
-• "banger" ou "new banger" (ex: "My new banger is out now")
-• "pure vibes" ou "vibes on vibes"
-• "run it up" ou "stream link in bio" (Ils poussent leurs fans à aller écouter)
-• "visuals out now" (Au Nigeria, ils disent souvent "visuals" à la place de video clip)
-
-3. Les expressions de teasing (Bientôt disponible)
-
-Pour capter les morceaux qui vont sortir dans les 48 heures :
-• "cooking status" ou "we cooking" (Signifie "on est en studio en train de préparer du lourd")
-• "dropping soon" ou "incoming"
-
-Mettez à jour votre robot Playwright avec ce bloc :
-
-python
-"out now", "don drop", "new banger", "visuals out now", "stream link in bio", "new music alert", "dropping soon", "e don drop"
-Utilisez le code avec précaution.
-En injectant ces termes, votre robot va scanner directement le cœur de la scène musicale nigériane. Vous allez voir votre base de données anglophone grimper à la vitesse de l'éclair pour alimenter vos 120 posts par jour sur vos pages !
-
-
-
-
-
-
 -maintenant, en afrique du nord, maroc, tunisie, algerie, egypte
 
 
@@ -1568,89 +1524,6 @@ Quel est le prochain pays ou la prochaine langue que vous voulez ajouter pour no
 
 
 
-italie
-
-
-
-Pour l'Italie, vous entrez sur un marché passionné et ultra-réactif, dominé par le Mentalità Trap (le Trap italien) et le Rap indépendant qui cartonnent à Milan, Rome ou Naples. Les artistes émergents italiens publient énormément de contenus visuels et de freestyles chaque jour.
-Les Italiens utilisent un mélange d'italien pur et d'anglais urbain. Pour que votre robot Playwright trouve des milliers de pépites de la scène italienne, injectez ces mots-clés exacts dans votre script :
-
-1. Le mot magique : "Fuori" (Dehors / Sorti)
-
-En Italie, pour dire qu'un morceau ou un clip est disponible, les artistes utilisent ce terme de la rue :
-• "è fuori" (Est dehors / Est sorti — Le mot numéro 1 absolu à avoir)
-• "fuori ora" (Sorti maintenant — L'équivalent de Out now)
-• "fuori ovunque" (Sorti partout)
-• "disponibile ora" (Disponible maintenant)
-• "ascolta ora" (Écoutez maintenant)
-
-2. Les expressions pour le "Clip Officiel"
-
-Pour cibler les vidéos officielles des nouveaux talents italiens :
-• "video ufficiale" (Vidéo officielle)
-• "clip ufficiale" (Clip officiel)
-• "nuovo singolo" (Nouveau single)
-• "nuovo pezzo" (Nouveau morceau / Nouveau titre)
-
-3. Le teasing (Bientôt disponible)
-
-Pour attraper les morceaux en préparation ou les extraits de studio :
-• "in arrivo" (Arrive bientôt)
-• "prossimamente" (Prochainement)
-• "spoiler" (Très utilisé par les rappeurs italiens pour balancer un extrait exclusif en vidéo)
-
-Mettez à jour votre robot Playwright avec ce bloc :
-
-python
-"è fuori", "fuori ora", "video ufficiale", "nuovo singolo", "fuori ovunque", "link in bio", "in arrivo", "nuovo pezzo"
-Utilisez le code avec précaution.
-(Note : Les jeunes artistes italiens écrivent "link in bio" exactement comme en anglais).
-En injectant ce bloc, votre robot va directement scanner le cœur de la scène urbaine italienne. Vos pages européennes vont pouvoir intégrer ces talents en rafale, un marché parfait pour générer des commentaires passionnés et faire exploser l'algorithme !
-
-
-
-
-
-
-roumanie
-
-
-
-Pour la Roumanie, vous ciblez un marché d'Europe de l'Est particulièrement dynamique, porté par le Trap românesc (Trap roumain) et une scène Pop/Électro indépendante très active à Bucarest ou Cluj. Les artistes émergents roumains utilisent un mélange de roumain et d'anglais urbain.
-Pour que votre robot Playwright scanne efficacement la scène roumaine, injectez ces mots-clés exacts dans votre script :
-
-1. Le mot magique : "Lansare" (Sortie) et "Disponibil" (Disponible)
-
-En roumain, pour annoncer qu'un morceau ou un clip vient de sortir, les artistes utilisent ces expressions :
-• "piesa noua" (Nouvelle chanson — Le mot numéro 1 absolu à avoir)
-• "single nou" (Nouveau single)
-• "disponibil acum" (Disponible maintenant)
-• "disponibil peste tot" (Disponible partout)
-• "asculta acum" (Écoutez maintenant)
-
-2. Les expressions pour le "Clip Officiel"
-
-Pour cibler directement les vidéos officielles :
-• "videoclip oficial" (Vidéo clip officiel)
-• "video oficial" (Vidéo officielle)
-• "piesa oficiala" (Chanson officielle)
-
-3. Le teasing (Bientôt disponible)
-
-Pour attraper les extraits de studio ou les annonces de sortie imminente :
-• "urmeaza" (Arrive bientôt / À suivre)
-• "in curand" (Prochainement)
-• "teaser" (Extrait vidéo)
-
-Mettez à jour votre robot Playwright avec ce bloc :
-
-python
-"piesa noua", "disponibil acum", "videoclip oficial", "single nou", "disponibil peste tot", "link in bio", "urmeaza", "video oficial"
-Utilisez le code avec précaution.
-(Note : Comme en Italie, les artistes roumains écrivent tout simplement "link in bio" en anglais).
-En injectant ce bloc, votre robot va débloquer la scène roumaine et alimenter vos pages européennes avec de nouveaux talents hyper-actifs [5.1].
-Quel est le prochain pays ou le prochain continent que vous voulez ouvrir dans votre robot pour continuer à faire grandir votre empire de 20 pages ?
-
 
 
 
@@ -1742,57 +1615,6 @@ python
 Utilisez le code avec précaution.
 En injectant ce bloc, votre robot va parfaitement scanner les talents du Bangladesh. C'est un marché hyper-connecté et très réactif, idéal pour continuer à faire grimper le volume de votre base de données et alimenter vos 120 posts par jour à l'international !
 Quel est le prochain pays ou la prochaine zone géographique que vous souhaitez débloquer dans votre robot pour nourrir vos 20 pages ?
-
-
-
-
-espagne
-
-
-Pour l'Espagne, vous ciblez le berceau de la Musica Urbana européenne, un marché ultra-puissant dominé par le Trap espagnol, le Reggaeton indépendant, et le Flamenco urbain. Les artistes émergents à Madrid, Barcelone ou Séville publient du contenu visuel à un rythme effréné.
-En Espagne, bien que l'espagnol soit la règle, les jeunes artistes intègrent énormément d'argot urbain et d'anglais de la rue. Pour que votre robot Playwright capture toute la scène espagnole, injectez ces mots-clés exacts :
-
-1. Le mot magique : "Ya fuera" (Déjà sorti) et "Disponible"
-
-En espagnol, pour annoncer qu'un morceau ou un clip est enfin accessible, les artistes écrivent toujours :
-• "ya fuera" (Déjà dehors / Déjà sorti — Le mot numéro 1 absolu)
-• "disponible ya" ou "ya disponible" (Disponible maintenant)
-• "escucha ahora" (Écoutez maintenant)
-• "ya en la calle" (Déjà dans la rue — L'expression rap par excellence)
-
-2. Les expressions pour le "Clip Officiel"
-
-Pour cibler directement les vidéos et les clips officiels des nouveaux talents :
-• "video oficial" (Vidéo officielle)
-• "videoclip oficial" (Vidéo clip officiel)
-• "tema nuevo" ou "temazo" (Nouveau morceau / Gros morceau)
-• "adelanto" (Un extrait exclusif / Une exclusivité)
-
-3. Le teasing (Bientôt disponible)
-
-Pour attraper les morceaux en préparation ou les annonces de sortie imminente :
-• "próximamente" (Prochainement)
-• "muy pronto" (Très bientôt)
-• "se viene" (Ça arrive / Ça va chauffer)
-
-Mettez à jour votre robot Playwright avec ce bloc :
-
-python
-"ya fuera", "ya disponible", "video oficial", "videoclip oficial", "tema nuevo", "link in bio", "se viene", "ya en la calle"
-Utilisez le code avec précaution.
-(Note : Les jeunes rappeurs espagnols écrivent tous "link in bio" en anglais).
-En injectant ce bloc, votre robot va directement scanner le cœur de la scène urbaine espagnole. C'est un marché en or pour vos pages, car l'espagnol vous permet de toucher non seulement l'Espagne, mais aussi de créer des ponts avec toute l'Amérique latine !
-Quel est le prochain pays ou la prochaine langue que vous voulez ajouter pour continuer à alimenter votre machine de 120 posts par jour ? (Peut-être le Portugal, la Turquie, ou un pays d'Afrique de l'Est ?)
-
-
-
-
-
-
-
-
-
-
 
 
 

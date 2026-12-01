@@ -495,10 +495,10 @@
             "value": "LYfoaRap1HlMHMl3_mRXeMyv",
             "domain": ".facebook.com",
             "path": "/",
-            "expires": 1816685781.066537,
+            "expires": -1,
             "httpOnly": true,
             "secure": true,
-            "sameSite": "None"
+            "sameSite": "Lax"
         },
         {
             "name": "ps_l",
@@ -655,60 +655,60 @@
             "value": "100012883906666",
             "domain": ".facebook.com",
             "path": "/",
-            "expires": 1823060378.670085,
+            "expires": -1,
             "httpOnly": false,
             "secure": true,
-            "sameSite": "None"
+            "sameSite": "Lax"
         },
         {
             "name": "xs",
             "value": "29%3A9Ucmb1ibw49Jzw%3A2%3A1782125779%3A-1%3A-1%3A%3AAcxUtXldWCF3xNIZLkzWaEH3zUrWaMbM9pnCsmxSfzo",
             "domain": ".facebook.com",
             "path": "/",
-            "expires": 1823060378.670395,
+            "expires": -1,
             "httpOnly": true,
             "secure": true,
-            "sameSite": "None"
+            "sameSite": "Lax"
         },
         {
             "name": "wd",
             "value": "1280x720",
             "domain": ".facebook.com",
             "path": "/",
-            "expires": 1792130271,
+            "expires": -1,
             "httpOnly": false,
             "secure": true,
             "sameSite": "Lax"
-        },
-        {
-            "name": "fr",
-            "value": "1ESIbXNIZLcfQmY8H.AWf3sOAc4KxDLLpOdSbS39LzRchIYxtZa-L9WIwdRLwDXt-wRg8.BqyH4c..AAA.0.0.BqyH4k.AWcVYiG_mNC_Bf_gIzCl8juwve8",
-            "domain": ".facebook.com",
-            "path": "/",
-            "expires": 1799300386.783122,
-            "httpOnly": true,
-            "secure": true,
-            "sameSite": "None"
         },
         {
             "name": "i_user",
             "value": "61595383194756",
             "domain": ".facebook.com",
             "path": "/",
-            "expires": 1823061168.327865,
+            "expires": -1,
             "httpOnly": false,
             "secure": true,
-            "sameSite": "None"
+            "sameSite": "Lax"
         },
         {
             "name": "alsfid",
             "value": "{\"id\":\"f3294a63a\",\"timestamp\":1791525660957.7}",
             "domain": ".facebook.com",
             "path": "/",
-            "expires": 1791525720.957963,
+            "expires": -1,
             "httpOnly": false,
             "secure": false,
             "sameSite": "Lax"
+        },
+        {
+            "name": "fr",
+            "value": "1ESIbXNIZLcfQmY8H.AWcO5bkOCrKAffMMZwninJbzGdGo9hZfPBggNMJLMh0SlHTlv-4.BqyH4c..AAA.0.0.BrDCUm.AWe7fCGVB4eUSq1jMu1a-i03CjA",
+            "domain": ".facebook.com",
+            "path": "/",
+            "expires": 1803734052.53665,
+            "httpOnly": true,
+            "secure": true,
+            "sameSite": "None"
         }
     ],
     "origins": [
@@ -716,81 +716,28 @@
             "origin": "https://www.facebook.com",
             "localStorage": [
                 {
-                    "name": "armadillo_msgr_data_loss_stats",
-                    "value": "{}"
+                    "name": "mutex_falco_queue_critical^$100012883906666^#61595383194756^#^#hmac_ttl.1795958054.AR3h8QG-jSUlLWfPfpqMOc1l6I7eDQi7UkAfkd_g-Tt2_lvW^$",
+                    "value": "3gua1l:1795958056139"
                 },
                 {
-                    "name": "CacheStorageVersion",
-                    "value": "3b"
+                    "name": "mutex_falco_queue_immediately^$100012883906666^#61595383194756^#^#hmac_ttl.1795958054.AR3h8QG-jSUlLWfPfpqMOc1l6I7eDQi7UkAfkd_g-Tt2_lvW^$",
+                    "value": "3gua1l:1795958056139"
                 },
                 {
-                    "name": "Session",
-                    "value": "t9lbwa:1791525695039"
+                    "name": "mutex_screen_time_period_logging_mutex_61595383194756_facebook",
+                    "value": "3gua1l:1795958070504"
                 },
                 {
-                    "name": "_oz_bandwidthEstimate",
-                    "value": "10000000"
-                },
-                {
-                    "name": "banzai:last_storage_flush",
-                    "value": "1791524381652.0999"
-                },
-                {
-                    "name": "screen_time_period_logging_facebook",
-                    "value": "{\"actorId\":\"61595383194756\",\"currentIntervalLastTick\":1791525665,\"currentIntervalStart\":1791525173,\"initRemoteAgg\":{\"timestamp\":-1,\"today_s\":0},\"intervals\":[],\"lastCallbackAttempt\":1791525475,\"localStorageId\":\"11718294\",\"syncedL24HS\":-1,\"syncedTodayS\":302,\"lastSyncTimeStamp\":1791525475}"
-                },
-                {
-                    "name": "RSTData",
-                    "value": "{}"
-                },
-                {
-                    "name": "hb_timestamp",
-                    "value": "1791524380526"
-                },
-                {
-                    "name": "bdz_playback_state",
-                    "value": "{\"session_key\":\"mum9fgj5\",\"buffer_length\":60}"
-                },
-                {
-                    "name": "_oz_bandwidthAndTTFBSamples",
-                    "value": "{\"b\":[],\"t\":[]}"
-                },
-                {
-                    "name": "ps:61595383194756:76286e64-d9bb-4360-b265-f3958f1a759f",
-                    "value": "4fa98a6c-64ec-46ed-86b7-ac99bec60d94:1791525446348"
-                },
-                {
-                    "name": "ares_last_signal_flush",
-                    "value": "1790661173873"
-                },
-                {
-                    "name": "signal_flush_timestamp",
-                    "value": "1791524380581"
-                }
-            ]
-        },
-        {
-            "origin": "https://business.facebook.com",
-            "localStorage": [
-                {
-                    "name": "signal_flush_timestamp",
-                    "value": "1778454913680"
-                },
-                {
-                    "name": "RSTData",
-                    "value": "{}"
+                    "name": "mutex_falco_queue_log^$100012883906666^#61595383194756^#^#hmac_ttl.1795958054.AR3h8QG-jSUlLWfPfpqMOc1l6I7eDQi7UkAfkd_g-Tt2_lvW^$",
+                    "value": "3gua1l:1795958056138"
                 },
                 {
                     "name": "Session",
-                    "value": "8s8ata:1778454954386"
+                    "value": "zc15s9:1795958090253"
                 },
                 {
-                    "name": "hb_timestamp",
-                    "value": "1778454913635"
-                },
-                {
-                    "name": "banzai:last_storage_flush",
-                    "value": "1778454912662.4001"
+                    "name": "mutex_banzai",
+                    "value": "3gua1l:1795958056883"
                 }
             ]
         }
