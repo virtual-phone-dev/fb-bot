@@ -1,128 +1,200 @@
 import os
 import re
 import json
-import importlib.util
+import sqlite3
 
-spec = importlib.util.spec_from_file_location("config_modele", "config-modele.py")
-config_modele = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(config_modele)
-MODELE = config_modele.modele
-
+DB_PATH = "bm.db"
 DOSSIER_NOUVEAUX = r"C:\autres logiciels\blue music\nouveaux"
 FICHIER_NOTES = "liste.txt"
 FICHIER_SORTIE = "liste_artistes.py"
 PAGE_CODE = "bm"
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png")
 
+def get_infos_artiste_bd(cur, nom):
+    nom_clean = nom.strip()
+    art_id = re.sub(r"\s+", "-", nom_clean.lower())
+    row = cur.execute("""
+        SELECT a.id, COUNT(c.id)
+        FROM artistes a
+        LEFT JOIN contenus c ON c.artiste_id = a.id
+        WHERE a.page_code = ?
+          AND (LOWER(a.id) = ? OR LOWER(a.nom) = ? OR LOWER(a.surnom) = ?)
+        GROUP BY a.id
+    """, (PAGE_CODE, art_id, nom_clean.lower(), nom_clean.lower())).fetchone()
+    if row:
+        return row[0], row[1]
+    return None, 0
+
+def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases):
+    if not artiste_id_bd:
+        return False, False
+    ct = cur.execute("""
+        SELECT id FROM contenus
+        WHERE artiste_id = ? AND fichier = ?
+    """, (artiste_id_bd, chemin_fichier)).fetchone()
+    if not ct:
+        return False, False
+
+    contenu_id = ct[0]
+    phrases_bd = {
+        r[0].strip() for r in cur.execute("""
+            SELECT texte FROM phrases WHERE id LIKE ?
+        """, (f"{contenu_id}-ph%",)).fetchall()
+    }
+    nouvelles_ph = [p for p in phrases if p.strip() not in phrases_bd]
+    return True, (len(nouvelles_ph) > 0)
+
 with open(FICHIER_NOTES, "r", encoding="utf-8") as f:
     texte_brut = f.read()
 
+conn = sqlite3.connect(DB_PATH)
+cur = conn.cursor()
+
 entrees_finales = []
+bilans_artistes = []
 
-if MODELE == 1:
-    blocs = [b.strip() for b in texte_brut.strip().split("\n\n") if b.strip()]
-    for idx, bloc in enumerate(blocs, start=1):
-        lignes = [l.strip() for l in bloc.splitlines() if l.strip()]
-        nom = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
-        lien_fb = ""
-        fichier = ""
-        lignes_phrase = []
+# 5 listes séparées pour un rapport parfaitement rangé (chaque élément = (nb_deja, nom, message))
+alertes_incoherences = []
+alertes_absents = []
+alertes_sans_phrase = []
+alertes_sans_video = []
+alertes_deja_enregistres = []
 
-        for l in lignes[1:]:
-            if l.startswith("http") and ("facebook.com" in l or "fb.watch" in l or "fb.com" in l):
-                if not lien_fb:
-                    lien_fb = l
-            elif l.lower().endswith(EXTENSIONS_OK):
-                fichier = os.path.join(DOSSIER_NOUVEAUX, l)
-            else:
-                lignes_phrase.append(l)
+premiere_ligne = next((l.strip() for l in texte_brut.splitlines() if l.strip()), "")
+debut_sans_etoiles = (premiere_ligne != "**")
 
-        phrase = "\n".join(lignes_phrase)
-        if not fichier:
-            raise ValueError(f"❌ ERREUR Modèle 1 (bloc #{idx} '{nom}') : fichier (.mp4/.jpg) manquant !")
-        if not phrase:
-            raise ValueError(f"❌ ERREUR Modèle 1 (bloc #{idx} '{nom}') : aucune phrase trouvée !")
+sections = re.split(r"(?m)^\s*\*\*\s*$", texte_brut)
+
+for idx, sec in enumerate(sections):
+    lignes = [l.strip() for l in sec.splitlines() if l.strip()]
+    if not lignes:
+        continue
+
+    # Cas 1 : Le tout premier bloc du fichier n'a pas de "**" au-dessus
+    if idx == 0 and debut_sans_etoiles:
+        nom_suspect = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
+        a_des_phrases = any(l.startswith("-") and l[1:].strip() for l in lignes[1:])
+        statut_ph = "a des phrases (-)" if a_des_phrases else "n'a AUCUNE phrase (-)"
+        _, nb_deja = get_infos_artiste_bd(cur, nom_suspect)
+        alertes_incoherences.append((
+            nb_deja, nom_suspect,
+            f"[{nb_deja} contenu(s)] '{nom_suspect}' : '**' manquant au début -> il {statut_ph}, rien enregistré."
+        ))
+        continue
+
+    nom_brut = lignes[0]
+    if nom_brut.startswith("http") or nom_brut.startswith("-") or nom_brut.lower().endswith(EXTENSIONS_OK):
+        a_des_phrases = any(l.startswith("-") and l[1:].strip() for l in lignes)
+        statut_ph = "contient des phrases (-)" if a_des_phrases else "ne contient AUCUNE phrase (-)"
+        alertes_incoherences.append((
+            -1, "",
+            f"SECTION #{idx} : nom d'artiste manquant après '**' (trouvé '{nom_brut}', {statut_ph})."
+        ))
+        continue
+
+    nom = re.sub(r"\s*--+\s*$", "", nom_brut).strip()
+    artiste_id_bd, nb_deja = get_infos_artiste_bd(cur, nom)
+
+    lien_fb = ""
+    contenu_courant = None
+    contenus_artiste = []
+    incoherence_detectee = None
+    phrases_orphelines = False
+
+    for l in lignes[1:]:
+        if l.startswith("http") and ("facebook.com" in l or "fb.watch" in l or "fb.com" in l):
+            if not lien_fb:
+                lien_fb = l
+        elif l.lower().endswith(EXTENSIONS_OK):
+            if contenu_courant is not None:
+                contenus_artiste.append(contenu_courant)
+            contenu_courant = {
+                "nom_fichier": l,
+                "fichier": os.path.join(DOSSIER_NOUVEAUX, l),
+                "phrases": []
+            }
+        elif l.startswith("-"):
+            texte_ph = l[1:].strip()
+            if contenu_courant is None:
+                phrases_orphelines = True
+                incoherence_detectee = f"phrase '{l}' trouvée AVANT toute vidéo .mp4"
+                break
+            if texte_ph:
+                contenu_courant["phrases"].append(texte_ph)
+        else:
+            a_des_phrases_apres = any(x.startswith("-") and x[1:].strip() for x in lignes[lignes.index(l):])
+            statut_ph = "a des phrases (-)" if a_des_phrases_apres else "n'a AUCUNE phrase (-)"
+            incoherence_detectee = (
+                f"ligne non reconnue '{l}' (oubli probable de '**' avant un nouvel artiste, qui {statut_ph})"
+            )
+            break
+
+    if incoherence_detectee:
+        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in lignes[1:]) or phrases_orphelines
+        statut_global = "a des phrases (-)" if a_des_phrases_bloc else "n'a AUCUNE phrase (-)"
+        alertes_incoherences.append((
+            nb_deja, nom,
+            f"[{nb_deja} contenu(s)] '{nom}' : {incoherence_detectee} -> ce bloc {statut_global}, rien enregistré."
+        ))
+        continue
+
+    if contenu_courant is not None:
+        contenus_artiste.append(contenu_courant)
+
+    if not contenus_artiste:
+        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in lignes[1:])
+        statut_global = "a des phrases (-)" if a_des_phrases_bloc else "n'a AUCUNE phrase (-)"
+        alertes_sans_video.append((
+            nb_deja, nom,
+            f"[{nb_deja} contenu(s)] '{nom}' : aucune vidéo (.mp4/.jpg) trouvée ({statut_global})."
+        ))
+        continue
+
+    videos_valides = 0
+    for ct in contenus_artiste:
+        if not ct["phrases"]:
+            alertes_sans_phrase.append((
+                nb_deja, nom,
+                f"[{nb_deja} contenu(s)] '{nom}' : vidéo '{ct['nom_fichier']}' ignorée (AUCUNE phrase '-' sous elle)."
+            ))
+            continue
+
+        deja_en_bd, a_nouvelles_phrases = verifier_deja_enregistre(cur, artiste_id_bd, ct["fichier"], ct["phrases"])
+
+        if deja_en_bd and not a_nouvelles_phrases:
+            alertes_deja_enregistres.append((
+                nb_deja, nom,
+                f"[{nb_deja} contenu(s) au total en BD] '{nom}' : '{ct['nom_fichier']}' déjà enregistré."
+            ))
+            continue
+
+        if not os.path.isfile(ct["fichier"]):
+            alertes_absents.append((
+                nb_deja, nom,
+                f"[{nb_deja} contenu(s)] '{nom}' : fichier '{ct['nom_fichier']}' absent dans le dossier 'nouveaux'."
+            ))
 
         entrees_finales.append({
             "nom": nom,
             "lien_fb": lien_fb,
-            "fichier": fichier,
-            "phrases": [phrase]
+            "fichier": ct["fichier"],
+            "phrases": ct["phrases"]
         })
+        videos_valides += 1
 
-elif MODELE == 2:
-    # Découper par ligne contenant uniquement "**"
-    sections = re.split(r"(?m)^\s*\*\*\s*$", texte_brut)
-    sections = [s.strip() for s in sections if s.strip()]
+    bilans_artistes.append((
+        nb_deja, nom,
+        f"👤 [{nb_deja} contenu(s) en BD] {nom} -> +{videos_valides} vidéo(s) prête(s) à ajouter"
+    ))
 
-    if not sections:
-        raise ValueError("❌ ERREUR Modèle 2 : aucun séparateur '**' trouvé dans liste.txt !")
+conn.close()
 
-    for idx, sec in enumerate(sections, start=1):
-        lignes = [l.strip() for l in sec.splitlines() if l.strip()]
-        if not lignes:
-            continue
+# Affichage trié des artistes prêts (du moins de contenus au plus)
+bilans_artistes.sort(key=lambda x: (x[0], x[1].lower()))
+for _, _, ligne_bilan in bilans_artistes:
+    print(ligne_bilan)
 
-        # 1. Nom de l'artiste (en retirant "--" s'il est présent)
-        nom_brut = lignes[0]
-        if nom_brut.startswith("http") or nom_brut.startswith("-") or nom_brut.lower().endswith(EXTENSIONS_OK):
-            raise ValueError(f"❌ ERREUR Modèle 2 (section #{idx}) : le nom de l'artiste manque juste après '**' (trouvé : '{nom_brut}') !")
-        nom = re.sub(r"\s*--+\s*$", "", nom_brut).strip()
-
-        lien_fb = ""
-        contenu_courant = None
-        contenus_artiste = []
-
-        for l in lignes[1:]:
-            # Lien Facebook (profil, reels, photos...) -> ignoré pour les phrases
-            if l.startswith("http") and ("facebook.com" in l or "fb.watch" in l or "fb.com" in l):
-                if not lien_fb:
-                    lien_fb = l
-            # Nouvelle vidéo/photo
-            elif l.lower().endswith(EXTENSIONS_OK):
-                if contenu_courant is not None:
-                    contenus_artiste.append(contenu_courant)
-                contenu_courant = {
-                    "nom_fichier": l,
-                    "fichier": os.path.join(DOSSIER_NOUVEAUX, l),
-                    "phrases": []
-                }
-            # Phrase commençant par "-"
-            elif l.startswith("-"):
-                if contenu_courant is None:
-                    raise ValueError(f"❌ ERREUR Modèle 2 sur '{nom}' : phrase '{l}' trouvée AVANT toute vidéo .mp4 !")
-                texte_ph = l[1:].strip()
-                if not texte_ph:
-                    raise ValueError(f"❌ ERREUR Modèle 2 sur '{nom}' ({contenu_courant['nom_fichier']}) : phrase vide après '-' !")
-                contenu_courant["phrases"].append(texte_ph)
-            else:
-                # Ligne suspecte (ni lien FB, ni .mp4, ni commençant par "-")
-                raise ValueError(
-                    f"❌ INCOHÉRENCE Modèle 2 sur '{nom}' : ligne non reconnue -> '{l}'\n"
-                    f"   (Vérifie s'il manque '**' avant un nouvel artiste, '-' devant une phrase, ou '.mp4' sur une vidéo !)"
-                )
-
-        if contenu_courant is not None:
-            contenus_artiste.append(contenu_courant)
-
-        if not contenus_artiste:
-            raise ValueError(f"❌ ERREUR Modèle 2 sur '{nom}' : aucune vidéo (.mp4/.jpg) trouvée !")
-
-        for ct in contenus_artiste:
-            if not ct["phrases"]:
-                raise ValueError(f"❌ ERREUR Modèle 2 sur '{nom}' ({ct['nom_fichier']}) : cette vidéo n'a AUCUNE phrase commençant par '-' !")
-            if not os.path.isfile(ct["fichier"]):
-                print(f"⚠️ ATTENTION fichier absent sur le disque : {ct['fichier']}")
-
-            entrees_finales.append({
-                "nom": nom,
-                "lien_fb": lien_fb,
-                "fichier": ct["fichier"],
-                "phrases": ct["phrases"]
-            })
-else:
-    raise ValueError(f"❌ Valeur invalide dans config-modele.py : modele = {MODELE} (mets 1 ou 2).")
-
+# Écriture de liste_artistes.py
 lignes_py = [
     f'PAGE_CODE = "{PAGE_CODE}"\n',
     "nouveaux_artistes = ["
@@ -141,4 +213,18 @@ lignes_py.append("]\n")
 with open(FICHIER_SORTIE, "w", encoding="utf-8") as f:
     f.write("\n".join(lignes_py))
 
-print(f"✅ Modèle {MODELE} : {len(entrees_finales)} contenu(s) validé(s) et généré(s) dans '{FICHIER_SORTIE}' !")
+# Affichage du rapport classé par catégorie et par urgence
+def afficher_categorie(titre, liste):
+    if liste:
+        liste.sort(key=lambda x: (x[0], x[1].lower()))
+        print(f"\n=== {titre} ({len(liste)}) ===")
+        for _, _, msg in liste:
+            print(f"  - {msg}")
+
+afficher_categorie("🚫 1. BLOCS IGNORÉS / INCOHÉRENCES (**)", alertes_incoherences)
+afficher_categorie("📁 2. FICHIERS ABSENTS SUR LE DISQUE", alertes_absents)
+afficher_categorie("⚠️ 3. VIDÉOS IGNORÉES (SANS PHRASE '-')", alertes_sans_phrase)
+afficher_categorie("🎬 4. ARTISTES SANS AUCUNE VIDÉO", alertes_sans_video)
+afficher_categorie("⏭️ 5. DÉJÀ ENREGISTRÉS EN BD", alertes_deja_enregistres)
+
+print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) valide(s) générée(s) dans '{FICHIER_SORTIE}' !")
