@@ -7,7 +7,7 @@ DB_PATH = "bm.db"
 DOSSIER_NOUVEAUX = r"C:\autres logiciels\blue music\nouveaux"
 FICHIER_NOTES = "liste.txt"
 FICHIER_SORTIE = "liste_artistes.py"
-PAGE_CODE = "bm"
+PAGE_CODE = "bmfr"
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png")
 
 def get_infos_artiste_bd(cur, nom):
@@ -54,7 +54,7 @@ def est_ligne_media_ou_lien_ou_phrase(ligne):
         return True
     return False
 
-with open(FICHIER_NOTES, "r", encoding="utf-8") as f:
+with open(FICHIER_NOTES, "r", encoding="utf-8-sig") as f:
     texte_brut = f.read()
 
 conn = sqlite3.connect(DB_PATH)

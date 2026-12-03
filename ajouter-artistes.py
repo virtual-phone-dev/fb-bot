@@ -17,6 +17,10 @@ cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
 a_surnom = "surnom" in cols
 a_ecriture = "ecriture" in cols
 
+if not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (PAGE_CODE,)).fetchone():
+    conn.close()
+    raise SystemExit(f"❌ La page '{PAGE_CODE}' n'existe pas. Lance d'abord ajouter-page.py.")
+    
 for art in nouveaux_artistes:
     nom = art["nom"].strip()
     ecriture = art.get("ecriture", "0").strip() or "0"
@@ -73,10 +77,12 @@ for art in nouveaux_artistes:
         contenu_id = video_deja[0]
         nouvelle_video = False
     else:
-        nb_ct = cur.execute("""
-            SELECT COUNT(*) FROM contenus WHERE artiste_id = ?
-        """, (artiste_id,)).fetchone()[0]
-        contenu_id = f"{artiste_id}-ct{nb_ct + 1}"
+        nb_ct = cur.execute("""SELECT COUNT(*) FROM contenus WHERE artiste_id = ?""", (artiste_id,)).fetchone()[0]
+        
+        n = nb_ct + 1
+        while cur.execute("SELECT 1 FROM contenus WHERE id = ?", (f"{artiste_id}-ct{n}",)).fetchone():
+            n += 1
+        contenu_id = f"{artiste_id}-ct{n}"
 
         cur.execute("""
             INSERT INTO contenus (id, artiste_id, fichier, nb_fois_publie)
@@ -85,9 +91,7 @@ for art in nouveaux_artistes:
         nouvelle_video = True
 
     liste_phrases = art.get("phrases") or ([art["phrase"]] if art.get("phrase") else [])
-    nb_ph_existantes = cur.execute("""
-        SELECT COUNT(*) FROM phrases WHERE id LIKE ?
-    """, (f"{contenu_id}-ph%",)).fetchone()[0]
+    nb_ph_existantes = cur.execute("""SELECT COUNT(*) FROM phrases WHERE id LIKE ?""", (f"{contenu_id}-ph%",)).fetchone()[0]
 
     ajoutees_ph = 0
     for texte_ph in liste_phrases:
@@ -98,8 +102,13 @@ for art in nouveaux_artistes:
         if ph_deja:
             continue
 
+
+        n = nb_ph_existantes + 1
+        while cur.execute("SELECT 1 FROM phrases WHERE id = ?", (f"{contenu_id}-ph{n}",)).fetchone():
+            n += 1
+        phrase_id = f"{contenu_id}-ph{n}"
         nb_ph_existantes += 1
-        phrase_id = f"{contenu_id}-ph{nb_ph_existantes}"
+        
         cur.execute("""
             INSERT INTO phrases (id, texte, nb_fois_utilisee)
             VALUES (?, ?, 0)

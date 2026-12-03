@@ -90,7 +90,7 @@ def publier_photo(session, page_id, token, image_path, description):
 
 def lancer_robot():
     maintenant = datetime.now()
-    aujourdhui = maintenant.strftime("%Y-%m-%d")
+    aujourdhui = maintenant.strftime("%d-%m-%Y")
 
     if VERIFIER_CRENEAU_06H_14H and not (6 <= maintenant.hour < 14):
         print(f"⏸️ Hors créneau 06h00 - 14h00 (il est {maintenant.hour}h). Arrêt.")
@@ -136,7 +136,7 @@ def lancer_robot():
             ).fetchone()[0]
 
             fait = cur.execute(
-                f"SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 {filtre_mode} AND dernier_jour_publier = ?",
+                f"SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 {filtre_mode} AND mois = ?",
                 (page_code, aujourdhui)
             ).fetchone()[0]
 
@@ -148,7 +148,7 @@ def lancer_robot():
                 WHERE page_code = ?
                   AND serieux = 1
                   {filtre_mode}
-                  AND (dernier_jour_publier IS NULL OR dernier_jour_publier != ?)
+                  AND (mois IS NULL OR mois != ?)
                 ORDER BY ancien DESC, rowid ASC
             """, (page_code, aujourdhui)).fetchall()
             
@@ -200,7 +200,7 @@ def lancer_robot():
                     else:
                         post_id = publier_photo(session, page_id, token, fichier, texte_final)
 
-                    cur.execute("UPDATE artistes SET dernier_jour_publier = ? WHERE id = ?", (aujourdhui, art_id))
+                    cur.execute("UPDATE artistes SET mois = ? WHERE id = ?", (aujourdhui, art_id))
                     cur.execute("UPDATE contenus SET nb_fois_publie = nb_fois_publie + 1 WHERE id = ?", (contenu["id"],))
                     cur.execute("UPDATE phrases SET nb_fois_utilisee = nb_fois_utilisee + 1 WHERE id = ?", (phrase["id"],))
                     conn.commit()
