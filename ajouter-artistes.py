@@ -13,17 +13,18 @@ def nettoyer_id(texte):
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()
 
-# Vérifier si la colonne 'surnom' existe dans 'artistes'
 cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
 a_surnom = "surnom" in cols
+a_ecriture = "ecriture" in cols
 
 for art in nouveaux_artistes:
     nom = art["nom"].strip()
+    ecriture = art.get("ecriture", "0").strip() or "0"
     lien_fb = art.get("lien_fb", "").strip()
     fichier = art["fichier"].strip()
+    nom_fichier = os.path.basename(fichier)
     artiste_id = nettoyer_id(nom)
 
-    # 1. Vérifier si l'artiste existe déjà sur cette page (par id, nom ou surnom)
     if a_surnom:
         existant = cur.execute("""
             SELECT id FROM artistes
@@ -39,8 +40,20 @@ for art in nouveaux_artistes:
 
     if existant:
         artiste_id = existant[0]
+        if a_ecriture and ecriture != "0":
+            cur.execute("UPDATE artistes SET ecriture = ? WHERE id = ?", (ecriture, artiste_id))
     else:
-        if a_surnom:
+        if a_surnom and a_ecriture:
+            cur.execute("""
+                INSERT INTO artistes (id, page_code, nom, lien_fb, serieux, ancien, surnom, ecriture)
+                VALUES (?, ?, ?, ?, 1, 0, ?, ?)
+            """, (artiste_id, PAGE_CODE, nom, lien_fb, nom, ecriture))
+        elif a_ecriture:
+            cur.execute("""
+                INSERT INTO artistes (id, page_code, nom, lien_fb, serieux, ancien, ecriture)
+                VALUES (?, ?, ?, ?, 1, 0, ?)
+            """, (artiste_id, PAGE_CODE, nom, lien_fb, ecriture))
+        elif a_surnom:
             cur.execute("""
                 INSERT INTO artistes (id, page_code, nom, lien_fb, serieux, ancien, surnom)
                 VALUES (?, ?, ?, ?, 1, 0, ?)
@@ -51,7 +64,6 @@ for art in nouveaux_artistes:
                 VALUES (?, ?, ?, ?, 1, 0)
             """, (artiste_id, PAGE_CODE, nom, lien_fb))
 
-    # 2. Vérifier si cette vidéo précise est déjà enregistrée pour cet artiste
     video_deja = cur.execute("""
         SELECT id FROM contenus
         WHERE artiste_id = ? AND fichier = ?
@@ -72,7 +84,6 @@ for art in nouveaux_artistes:
         """, (contenu_id, artiste_id, fichier))
         nouvelle_video = True
 
-    # 3. Ajouter les phrases associées qui n'existent pas encore pour ce contenu
     liste_phrases = art.get("phrases") or ([art["phrase"]] if art.get("phrase") else [])
     nb_ph_existantes = cur.execute("""
         SELECT COUNT(*) FROM phrases WHERE id LIKE ?
@@ -95,12 +106,16 @@ for art in nouveaux_artistes:
         """, (phrase_id, texte_ph))
         ajoutees_ph += 1
 
+    total_contenus = cur.execute("""
+        SELECT COUNT(*) FROM contenus WHERE artiste_id = ?
+    """, (artiste_id,)).fetchone()[0]
+
     if nouvelle_video:
-        print(f"✅ {nom} -> ID: {artiste_id} | Contenu: {contenu_id} | {ajoutees_ph} phrase(s) ajoutée(s)")
+        print(f"✅ {nom} (écriture: {ecriture}) -> Contenu: {contenu_id} ({nom_fichier}) | {ajoutees_ph} phrase(s) ajoutée(s) | Total en BD : {total_contenus} contenu(s)")
     elif ajoutees_ph > 0:
-        print(f"➕ {nom} ({contenu_id}) : vidéo déjà présente, {ajoutees_ph} nouvelle(s) phrase(s) ajoutée(s) !")
+        print(f"➕ {nom} ({contenu_id} / {nom_fichier}) : vidéo déjà enregistrée, {ajoutees_ph} nouvelle(s) phrase(s) ajoutée(s) | Total en BD : {total_contenus} contenu(s)")
     else:
-        print(f"⏭️ {nom} ({contenu_id}) : vidéo et phrases déjà enregistrées, ignorée.")
+        print(f"⏭️ {nom} ({contenu_id} / {nom_fichier}) : déjà enregistré | Total en BD : {total_contenus} contenu(s)")
 
 conn.commit()
 conn.close()

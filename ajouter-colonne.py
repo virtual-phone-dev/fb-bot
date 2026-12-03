@@ -1,7 +1,16 @@
 import sqlite3
 
-conn = sqlite3.connect("pages_collecter_artistes2.db")  # ex: "artistes2.db", "pages_collecter_artistes.db", etc.
+DB_PATH = "bm.db"
 
-conn.execute("ALTER TABLE pages ADD COLUMN deja_contacter INTEGER")
-conn.commit()
+conn = sqlite3.connect(DB_PATH)
+cur = conn.cursor()
+
+cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+if "mois" not in cols:
+    cur.execute("ALTER TABLE artistes ADD COLUMN mois TEXT DEFAULT NULL")
+    conn.commit()
+    print("✅ Colonne 'mois' ajoutée avec succès à la table 'artistes' !")
+else:
+    print("⏭️ La colonne 'mois' existe déjà.")
+
 conn.close()

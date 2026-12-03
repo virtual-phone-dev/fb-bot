@@ -44,6 +44,16 @@ def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases):
     nouvelles_ph = [p for p in phrases if p.strip() not in phrases_bd]
     return True, (len(nouvelles_ph) > 0)
 
+def est_ligne_media_ou_lien_ou_phrase(ligne):
+    l_low = ligne.lower()
+    if l_low.startswith("http") and ("facebook.com" in l_low or "fb.watch" in l_low or "fb.com" in l_low):
+        return True
+    if l_low.endswith(EXTENSIONS_OK):
+        return True
+    if ligne.startswith("-"):
+        return True
+    return False
+
 with open(FICHIER_NOTES, "r", encoding="utf-8") as f:
     texte_brut = f.read()
 
@@ -53,7 +63,6 @@ cur = conn.cursor()
 entrees_finales = []
 bilans_artistes = []
 
-# 5 listes séparées pour un rapport parfaitement rangé (chaque élément = (nb_deja, nom, message))
 alertes_incoherences = []
 alertes_absents = []
 alertes_sans_phrase = []
@@ -70,7 +79,6 @@ for idx, sec in enumerate(sections):
     if not lignes:
         continue
 
-    # Cas 1 : Le tout premier bloc du fichier n'a pas de "**" au-dessus
     if idx == 0 and debut_sans_etoiles:
         nom_suspect = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
         a_des_phrases = any(l.startswith("-") and l[1:].strip() for l in lignes[1:])
@@ -82,17 +90,25 @@ for idx, sec in enumerate(sections):
         ))
         continue
 
-    nom_brut = lignes[0]
-    if nom_brut.startswith("http") or nom_brut.startswith("-") or nom_brut.lower().endswith(EXTENSIONS_OK):
+    if est_ligne_media_ou_lien_ou_phrase(lignes[0]):
         a_des_phrases = any(l.startswith("-") and l[1:].strip() for l in lignes)
         statut_ph = "contient des phrases (-)" if a_des_phrases else "ne contient AUCUNE phrase (-)"
         alertes_incoherences.append((
             -1, "",
-            f"SECTION #{idx} : nom d'artiste manquant après '**' (trouvé '{nom_brut}', {statut_ph})."
+            f"SECTION #{idx} : nom d'artiste manquant après '**' (trouvé '{lignes[0]}', {statut_ph})."
         ))
         continue
 
-    nom = re.sub(r"\s*--+\s*$", "", nom_brut).strip()
+    # Détection de la ligne 'ecriture' juste au-dessus du nom
+    if len(lignes) >= 2 and not est_ligne_media_ou_lien_ou_phrase(lignes[1]):
+        ecriture = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
+        nom = re.sub(r"\s*--+\s*$", "", lignes[1]).strip()
+        index_debut_contenu = 2
+    else:
+        ecriture = "0"
+        nom = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
+        index_debut_contenu = 1
+
     artiste_id_bd, nb_deja = get_infos_artiste_bd(cur, nom)
 
     lien_fb = ""
@@ -101,7 +117,7 @@ for idx, sec in enumerate(sections):
     incoherence_detectee = None
     phrases_orphelines = False
 
-    for l in lignes[1:]:
+    for l in lignes[index_debut_contenu:]:
         if l.startswith("http") and ("facebook.com" in l or "fb.watch" in l or "fb.com" in l):
             if not lien_fb:
                 lien_fb = l
@@ -130,7 +146,7 @@ for idx, sec in enumerate(sections):
             break
 
     if incoherence_detectee:
-        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in lignes[1:]) or phrases_orphelines
+        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in lignes[index_debut_contenu:]) or phrases_orphelines
         statut_global = "a des phrases (-)" if a_des_phrases_bloc else "n'a AUCUNE phrase (-)"
         alertes_incoherences.append((
             nb_deja, nom,
@@ -142,7 +158,7 @@ for idx, sec in enumerate(sections):
         contenus_artiste.append(contenu_courant)
 
     if not contenus_artiste:
-        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in lignes[1:])
+        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in lignes[index_debut_contenu:])
         statut_global = "a des phrases (-)" if a_des_phrases_bloc else "n'a AUCUNE phrase (-)"
         alertes_sans_video.append((
             nb_deja, nom,
@@ -176,25 +192,25 @@ for idx, sec in enumerate(sections):
 
         entrees_finales.append({
             "nom": nom,
+            "ecriture": ecriture,
             "lien_fb": lien_fb,
             "fichier": ct["fichier"],
             "phrases": ct["phrases"]
         })
         videos_valides += 1
 
+    tag_ecriture = f" [écriture: {ecriture}]" if ecriture != "0" else ""
     bilans_artistes.append((
         nb_deja, nom,
-        f"👤 [{nb_deja} contenu(s) en BD] {nom} -> +{videos_valides} vidéo(s) prête(s) à ajouter"
+        f"👤 [{nb_deja} contenu(s) en BD] {nom}{tag_ecriture} -> +{videos_valides} vidéo(s) prête(s) à ajouter"
     ))
 
 conn.close()
 
-# Affichage trié des artistes prêts (du moins de contenus au plus)
 bilans_artistes.sort(key=lambda x: (x[0], x[1].lower()))
 for _, _, ligne_bilan in bilans_artistes:
     print(ligne_bilan)
 
-# Écriture de liste_artistes.py
 lignes_py = [
     f'PAGE_CODE = "{PAGE_CODE}"\n',
     "nouveaux_artistes = ["
@@ -203,6 +219,7 @@ lignes_py = [
 for item in entrees_finales:
     lignes_py.append("    {")
     lignes_py.append(f'        "nom": {json.dumps(item["nom"], ensure_ascii=False)},')
+    lignes_py.append(f'        "ecriture": {json.dumps(item["ecriture"], ensure_ascii=False)},')
     lignes_py.append(f'        "lien_fb": {json.dumps(item["lien_fb"], ensure_ascii=False)},')
     lignes_py.append(f'        "fichier": r"{item["fichier"]}",')
     lignes_py.append(f'        "phrases": {json.dumps(item["phrases"], ensure_ascii=False)}')
@@ -213,7 +230,6 @@ lignes_py.append("]\n")
 with open(FICHIER_SORTIE, "w", encoding="utf-8") as f:
     f.write("\n".join(lignes_py))
 
-# Affichage du rapport classé par catégorie et par urgence
 def afficher_categorie(titre, liste):
     if liste:
         liste.sort(key=lambda x: (x[0], x[1].lower()))
@@ -221,10 +237,10 @@ def afficher_categorie(titre, liste):
         for _, _, msg in liste:
             print(f"  - {msg}")
 
-afficher_categorie("🚫 1. BLOCS IGNORÉS / INCOHÉRENCES (**)", alertes_incoherences)
-afficher_categorie("📁 2. FICHIERS ABSENTS SUR LE DISQUE", alertes_absents)
-afficher_categorie("⚠️ 3. VIDÉOS IGNORÉES (SANS PHRASE '-')", alertes_sans_phrase)
-afficher_categorie("🎬 4. ARTISTES SANS AUCUNE VIDÉO", alertes_sans_video)
-afficher_categorie("⏭️ 5. DÉJÀ ENREGISTRÉS EN BD", alertes_deja_enregistres)
+afficher_categorie("⏭️ DÉJÀ ENREGISTRÉS EN BD", alertes_deja_enregistres)
+afficher_categorie("🎬 ARTISTES SANS AUCUNE VIDÉO", alertes_sans_video)
+afficher_categorie("⚠️ VIDÉOS IGNORÉES (SANS PHRASE '-')", alertes_sans_phrase)
+afficher_categorie("🚫 BLOCS IGNORÉS / INCOHÉRENCES (**)", alertes_incoherences)
+afficher_categorie("📁 FICHIERS ABSENTS SUR LE DISQUE", alertes_absents)
 
 print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) valide(s) générée(s) dans '{FICHIER_SORTIE}' !")
