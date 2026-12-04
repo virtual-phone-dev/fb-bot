@@ -7,7 +7,7 @@ DB_PATH = "bm.db"
 DOSSIER_NOUVEAUX = r"C:\autres logiciels\blue music\nouveaux"
 FICHIER_NOTES = "liste.txt"
 FICHIER_SORTIE = "liste_artistes.py"
-PAGE_CODE = "bmfr"
+PAGE_CODE = "bmbj"
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png")
 
 def get_infos_artiste_bd(cur, nom):

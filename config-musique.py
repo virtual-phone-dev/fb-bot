@@ -4,4 +4,4 @@
 # 1 = Anciens uniquement  (ancien = 1)
 # 2 = Tout le monde       (anciens d'abord, puis nouveaux)
 
-ancien = 1
+ancien = 0

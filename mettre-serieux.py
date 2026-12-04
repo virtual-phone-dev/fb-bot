@@ -1,39 +1,156 @@
 import re
 import sqlite3
+import unicodedata
 
 DB_PATH = "bm.db"
-FICHIER_LISTE = "serieux.txt"
-PAGE_CODE = "bm"
+FICHIER_LISTE = "mettre-serieux.txt"
 
-with open(FICHIER_LISTE, "r", encoding="utf-8") as f:
+# ======================= CONFIG =======================
+page_code = "bmbj"     # page où sont créés les artistes absents de la base (qui ont un lien)
+serieux = 1
+ancien = 1
+# ======================================================
+
+MOTIF_ID_SURNOM = re.compile(
+    r"^-?\s*(.+?)\s*\(\s*id\s*:\s*(.+?)\s*\|\s*surnom\s*:\s*(.+?)\s*\)\s*$",
+    re.IGNORECASE,
+)
+MOTIF_PROFIL_ID = re.compile(r"[?&]id=(\d+)")
+
+
+def nettoyer_texte(texte):
+    return unicodedata.normalize("NFKC", texte).lower().strip()
+
+
+def nettoyer_id(texte):
+    return re.sub(r"\s+", "-", nettoyer_texte(texte))
+
+
+def lire_entrees(lignes):
+    entrees = []
+    dernier = None  # dernier artiste lu, qui reçoit le lien en dessous
+
+    for ligne in lignes:
+        m = MOTIF_ID_SURNOM.match(ligne)
+        if m:
+            dernier = {"nom": m.group(1).strip(), "id": m.group(2).strip(),
+                       "surnom": m.group(3).strip(), "lien": ""}
+            entrees.append(dernier)
+        elif ligne.startswith("http"):
+            if dernier is None:
+                entrees.append({"nom": "", "id": "", "surnom": "", "lien": ligne})
+            elif not dernier["lien"]:
+                dernier["lien"] = ligne
+        else:
+            # Une ligne peut contenir plusieurs noms séparés par des virgules
+            for morceau in ligne.split(","):
+                nom_propre = re.sub(r"\s*--+\s*$", "", morceau).strip()  # "marc --" -> "marc"
+                if not nom_propre:
+                    continue
+                dernier = {"nom": nom_propre, "id": "", "surnom": "", "lien": ""}
+                entrees.append(dernier)
+
+    return entrees
+
+
+def chercher(cur, e, a_surnom):
+    """Cherche sur toutes les pages, du critère le plus sûr au moins sûr."""
+    base = "SELECT id, nom, page_code FROM artistes WHERE "
+
+    essais = []
+    if e["id"]:
+        essais.append(("LOWER(id) = ?", (e["id"].lower(),)))
+    if e["surnom"] and a_surnom:
+        essais.append(("LOWER(surnom) = ?", (nettoyer_texte(e["surnom"]),)))
+    if e["nom"]:
+        propre = nettoyer_texte(e["nom"])
+        slug = propre.replace(" ", "-")
+        essais.append(("(LOWER(id) = ? OR LOWER(nom) = ?)", (slug, propre)))
+        if a_surnom:
+            essais.append(("LOWER(surnom) = ?", (propre,)))
+    if e["lien"]:
+        essais.append(("lien_fb = ?", (e["lien"],)))
+        # Lien de profil : on cherche le numéro, peu importe la fin du lien
+        m = MOTIF_PROFIL_ID.search(e["lien"])
+        if m:
+            essais.append(("lien_fb LIKE ?", (f"%id={m.group(1)}%",)))
+
+    for condition, params in essais:
+        cur.execute(base + condition, params)
+        resultats = cur.fetchall()
+        if resultats:
+            return resultats
+    return []
+
+
+def creer_artiste(cur, e, a_surnom, a_ecriture):
+    """Crée l'artiste sur page_code. Retourne (id, nom)."""
+    nom = e["nom"]
+    art_id = e["id"] or nettoyer_id(nom)
+
+    colonnes = ["id", "page_code", "nom", "lien_fb", "serieux", "ancien"]
+    valeurs = [art_id, page_code, nom, e["lien"], serieux, ancien]
+    if a_surnom:
+        colonnes.append("surnom")
+        valeurs.append(e["surnom"] or nom)
+    if a_ecriture:
+        colonnes.append("ecriture")
+        valeurs.append("0")
+
+    marques = ", ".join("?" for _ in colonnes)
+    cur.execute(f"INSERT INTO artistes ({', '.join(colonnes)}) VALUES ({marques})", valeurs)
+    return art_id, nom
+
+
+with open(FICHIER_LISTE, "r", encoding="utf-8-sig") as f:
     lignes = [l.strip() for l in f.readlines() if l.strip()]
+
+entrees = lire_entrees(lignes)
 
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()
 
-mis_a_jour = 0
-for ligne in lignes:
-    # Ignorer les liens Facebook
-    if ligne.startswith("http"):
+cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+a_surnom = "surnom" in cols
+a_ecriture = "ecriture" in cols
+
+if not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (page_code,)).fetchone():
+    conn.close()
+    raise SystemExit(f"❌ La page '{page_code}' n'existe pas dans la table pages.")
+
+print(f"serieux = {serieux} | ancien = {ancien} | création sur : {page_code}\n")
+
+modifies = 0
+crees = 0
+deja_faits = set()
+
+for e in entrees:
+    resultats = chercher(cur, e, a_surnom)
+
+    if resultats:
+        for art_id, art_nom, art_page in resultats:
+            if art_id in deja_faits:
+                continue
+            deja_faits.add(art_id)
+
+            cur.execute(
+                "UPDATE artistes SET serieux = ?, ancien = ? WHERE id = ?",
+                (serieux, ancien, art_id),
+            )
+            modifies += 1
+            print(f"✅ {art_nom} ({art_id}) [{art_page}]")
         continue
 
-    # Nettoyer le "--" à la fin s'il existe (ex: "marc --" -> "marc")
-    nom_propre = re.sub(r"\s*--+\s*$", "", ligne).strip()
-    art_id = nom_propre.lower().replace(" ", "-")
-
-    cur.execute("""
-        UPDATE artistes
-        SET serieux = 1, ancien = 1
-        WHERE page_code = ?
-          AND (LOWER(nom) = ? OR LOWER(id) = ? OR LOWER(surnom) = ?)
-    """, (PAGE_CODE, nom_propre.lower(), art_id, nom_propre.lower()))
-
-    if cur.rowcount == 0:
-        print(f"⚠️ Artiste introuvable dans bm.db : '{nom_propre}'")
+    # Introuvable : on le crée seulement s'il a un nom ET un lien
+    if e["nom"] and e["lien"]:
+        art_id, art_nom = creer_artiste(cur, e, a_surnom, a_ecriture)
+        deja_faits.add(art_id)
+        crees += 1
+        print(f"🆕 {art_nom} ({art_id}) créé sur '{page_code}' avec son lien")
     else:
-        mis_a_jour += cur.rowcount
-        print(f"✅ {nom_propre} -> serieux = 1, ancien = 1")
+        etiquette = e["nom"] or e["lien"]
+        print(f"⚠️ Introuvable : '{etiquette}' (pas de lien, donc pas créé)")
 
 conn.commit()
 conn.close()
-print(f"\n🎉 {mis_a_jour} artiste(s) mis à jour avec serieux = 1 et ancien = 1 !")
+print(f"\n🎉 {modifies} artiste(s) mis à jour, {crees} créé(s) : serieux = {serieux}, ancien = {ancien}.")

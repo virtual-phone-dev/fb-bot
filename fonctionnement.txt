@@ -1,0 +1,103 @@
+
+
+fonctionnement du robot
+
+les 2 resumer sont bon, je te donne ca afin que tu comprennes la ou nous sommes deja
+
+
+
+# Fonctionnement des publications du robot
+
+## Les statuts des artistes
+
+| Statut | serieux | ancien | Signification |
+|---|---|---|---|
+| **Fidèle** | 1 | 1 | a liké, commenté ou partagé son post |
+| **Nouveau / revenant** | 1 | 0 | doit faire ses preuves |
+| **Pas sérieux** | 0 | (peu importe) | n'a pas interagi |
+
+## Le robot de publication (`robot-publier.py`)
+
+**Chaque jour, sur une page :**
+
+1. **Les fidèles** sont tous publiés, sans limite, en premier.
+2. **Les nouveaux et revenants** sont publiés ensuite, avec deux règles :
+   - la page a **moins de 50 fidèles** : rafale de **30 nouveaux maximum** par jour ;
+   - la page a **50 fidèles ou plus** : **aucun nouveau** n'est publié, seulement les fidèles.
+3. Les **pas sérieux** ne sont jamais publiés (pour l'instant).
+
+Un artiste n'est publié **qu'une fois par jour** : le robot écrit la date du jour dans la colonne `mois` après chaque succès (format `24-11-2026`) et saute ceux qui l'ont déjà. Si tu l'arrêtes et le relances, il reprend où il s'était arrêté, et le compteur `[35/76]` repart de la bonne valeur.
+
+**Pour chaque artiste :**
+- il choisit le contenu **le moins publié** (`nb_fois_publie`) ;
+- puis la phrase **la moins utilisée** de ce contenu (`nb_fois_utilisee`) ;
+- le `@` de la phrase est remplacé par le nom de l'artiste ;
+- vidéo ou photo selon l'extension du fichier ;
+- après le succès, il met à jour `mois`, `nb_fois_publie` et `nb_fois_utilisee`.
+
+**Réglages** : `config-musique.py` avec `ancien = 2` (fidèles et nouveaux), `PAGE_A_PUBLIER` pour une seule page ou `None` pour toutes, `PAUSE_ENTRE_POSTS` entre deux artistes.
+
+## Le post « Aime ta star » (`aime-ta-stars.py`)
+
+- Il prend les **fidèles** de la page, avec leur photo la moins utilisée (`photos_stars`).
+- Il les regroupe par **10 maximum** par post, hommes d'abord et femmes dans les derniers posts. Le dernier post ne descend pas sous 5 artistes.
+- Les femmes sont placées en premier dans chaque post.
+- La légende : `Aime ta star ❤️❤️❤️`, puis 5 noms par ligne, chaque ligne terminée par 🎶.
+
+## Les protections
+
+- **Erreur 368** (blocage anti-spam de Facebook) : le robot s'arrête tout de suite. Tu relances plus tard, il reprend.
+- **Token invalide** : la page est ignorée.
+- **Fichier introuvable, contenu ou phrase manquant** : l'artiste est sauté avec un message.
+- La date n'est enregistrée **qu'après** une publication réussie.
+
+## Ce qui se passe autour du robot
+
+- **`generer-liste.py` puis `ajouter-artistes.py`** : ajoutent les nouveaux artistes, avec vidéos et phrases.
+- **`ajouter-artistes-revenue.py`** : remet les revenants en nouveaux.
+- **`mettre-serieux.py`** : passe les artistes en fidèles après ta vérification manuelle des likes.
+- **`exclure-artistes.py`** : passe les non-interactifs en `serieux=0`.
+- **`transferer-artistes.py`** : déplace le surplus au-delà de 50 fidèles vers les autres pages. Les moins publiés partent, et à égalité les plus récents.
+
+## Ce qui reste à coder
+
+- La colonne **`problematique`** : le robot ne publiera jamais ces artistes (filtre à ajouter dans le robot, « Aime ta star » et les transferts).
+- La **republication tous les 30 jours** des pas sérieux (environ 800), en étalant sur plusieurs jours pour éviter le blocage.
+- Les **stories** : le code existe à part, mais n'est pas branché dans le robot.
+- L'**équilibrage automatique** à 50 fidèles sur toutes les pages.
+
+
+
+
+
+
+
+
+resumer fait par une autre ia
+
+Voici le résumé clair de toute la mécanique de publication de tes robots sur Blue Music :
+
+1. Préparation et stockage dans bm.db
+
+• ajouter-page.py : Enregistre chaque Page Facebook (bm, bmcg, bmbj, bmfr, bmmg...) avec son page_id et son token permanent dans la table pages.
+• generer-liste.py : Lit tes notes dans liste.txt (en détectant automatiquement ecriture stylisée comme MĮSS BØY si elle est placée au-dessus du nom, sinon 0), vérifie les fichiers sur disque et crée liste_artistes.py.
+• ajouter-artistes.py : Enregistre les artistes, leurs vidéos (contenus) et leurs textes (phrases) dans bm.db (serieux = 1, ancien = 0 au départ).
+
+2. Sélection et discipline des artistes (La loi des 50 fidèles)
+
+• maj-anciens.py : Promeut les nouveaux actifs en fidèles (ancien = 1) et rétrograde ceux qui relâchent leurs interactions (serieux = 0, ancien = 0).
+• transferer-fideles.py : Plafonne chaque Page à 50 fidèles maximum (pour faire 5 posts × 10 artistes sur Aime ta star et rester sous le mur des ~100–110 mentions/24h de Meta) et bascule automatiquement tout débordement (50+) vers la page suivante du réseau.
+• bilan_contenus.py : Liste les artistes ayant le moins de vidéos en réserve afin de savoir qui recharger en priorité.
+
+3. Diffusion quotidienne via l'API Graph officielle
+
+• Créneau idéal : Entre 06h00 et 14h00 (avec 2 à 3 heures de pause entre les deux salves pour éviter tout blocage de mentions @).
+• Salve 1 — aime-ta-stars.py (50 mentions) : Publie les carrousels Aime ta star ❤️❤️❤️ des 50 fidèles (5 posts de 10 artistes).
+• Salve 2 — robot-publier.py (50 mentions) : Publie les vidéos individuelles des fidèles (ainsi que les vagues de nouveaux sur les pages qui ont moins de 50 fidèles), en choisissant à chaque fois la vidéo et la phrase les moins utilisées, puis enregistre la date du jour dans la colonne mois.
+
+
+
+
+
+
+

@@ -1,3 +1,4 @@
+
 import os
 import time
 import sqlite3
@@ -15,6 +16,8 @@ DB_PATH = "bm.db"
 VERSION = "v27.0"
 PAUSE_ENTRE_POSTS = 15        # Secondes de pause entre chaque artiste
 VERIFIER_CRENEAU_06H_14H = False # Mets True pour bloquer en dehors de 06h00 - 14h00
+PAGE_A_PUBLIER = "bmbj"   # None = toutes les pages
+RAFALE_NOUVEAUX = 30    # nombre maximum de nouveaux publiés par jour
 
 def check_response(response, etape):
     try:
@@ -102,7 +105,12 @@ def lancer_robot():
     session = requests.Session()
 
     try:
-        pages = cur.execute("SELECT * FROM pages").fetchall()
+        
+        if PAGE_A_PUBLIER:
+            pages = cur.execute("SELECT * FROM pages WHERE page_code = ?", (PAGE_A_PUBLIER,)).fetchall()
+        else:
+            pages = cur.execute("SELECT * FROM pages").fetchall()
+            
         if not pages:
             print("⚠️ Aucune page trouvée dans la table 'pages'.")
             return
@@ -130,6 +138,7 @@ def lancer_robot():
                 print(f"❌ Valeur invalide dans config-musique.py : ancien = {ancien} (mets 0, 1 ou 2).")
                 return
 
+
             total = cur.execute(
                 f"SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 {filtre_mode}",
                 (page_code,)
@@ -140,9 +149,7 @@ def lancer_robot():
                 (page_code, aujourdhui)
             ).fetchone()[0]
 
-            print(f"📊 Progression de départ (ancien={ancien}) : [{fait}/{total}]")
-
-            # Artistes sérieux NON encore publiés aujourd'hui
+            # 1) La requête qui crée "artistes" vient EN PREMIER
             artistes = cur.execute(f"""
                 SELECT * FROM artistes
                 WHERE page_code = ?
@@ -151,13 +158,31 @@ def lancer_robot():
                   AND (mois IS NULL OR mois != ?)
                 ORDER BY ancien DESC, rowid ASC
             """, (page_code, aujourdhui)).fetchall()
-            
-            
 
+            # 2) Ensuite la limite de la rafale
+            fideles_a_publier = [a for a in artistes if a["ancien"] == 1]
+            nouveaux_dispo = [a for a in artistes if a["ancien"] != 1]
+
+            nouveaux_deja = cur.execute(
+                "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 AND ancien = 0 AND mois = ?",
+                (page_code, aujourdhui)
+            ).fetchone()[0]
+            reste = max(0, RAFALE_NOUVEAUX - nouveaux_deja)
+
+            if len(nouveaux_dispo) > reste:
+                print(f"✂️ {len(nouveaux_dispo)} nouveaux disponibles, limités à {reste} aujourd'hui (rafale de {RAFALE_NOUVEAUX}).")
+
+            artistes = fideles_a_publier + nouveaux_dispo[:reste]
+            total = fait + len(artistes)
+
+            print(f"📊 Progression de départ (ancien={ancien}) : [{fait}/{total}]")
 
             if not artistes:
-                print(f"✅ Tous les artistes sérieux de cette page ont déjà été publiés aujourd'hui ({aujourdhui}).")
+                print(f"✅ Rien à publier sur cette page aujourd'hui ({aujourdhui}).")
                 continue
+         
+         
+         
 
             for art in artistes:
                 art_id = art["id"]

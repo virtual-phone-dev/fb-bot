@@ -1,3 +1,4 @@
+
 import os
 import re
 import sqlite3
@@ -31,19 +32,19 @@ for art in nouveaux_artistes:
 
     if a_surnom:
         existant = cur.execute("""
-            SELECT id FROM artistes
-            WHERE page_code = ?
-              AND (LOWER(id) = ? OR LOWER(nom) = ? OR LOWER(surnom) = ?)
-        """, (PAGE_CODE, artiste_id, nom.lower(), nom.lower())).fetchone()
+            SELECT id, page_code FROM artistes
+            WHERE LOWER(id) = ? OR LOWER(nom) = ? OR LOWER(surnom) = ?
+        """, (artiste_id, nom.lower(), nom.lower())).fetchone()
     else:
         existant = cur.execute("""
-            SELECT id FROM artistes
-            WHERE page_code = ?
-              AND (LOWER(id) = ? OR LOWER(nom) = ?)
-        """, (PAGE_CODE, artiste_id, nom.lower())).fetchone()
+            SELECT id, page_code FROM artistes
+            WHERE LOWER(id) = ? OR LOWER(nom) = ?
+        """, (artiste_id, nom.lower())).fetchone()
 
     if existant:
         artiste_id = existant[0]
+        if existant[1] != PAGE_CODE:
+            print(f"⚠️ {nom} est déjà sur la page '{existant[1]}' (pas '{PAGE_CODE}') : contenu ajouté à cet artiste, il reste sur '{existant[1]}'.")
         if a_ecriture and ecriture != "0":
             cur.execute("UPDATE artistes SET ecriture = ? WHERE id = ?", (ecriture, artiste_id))
     else:

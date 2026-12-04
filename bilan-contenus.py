@@ -2,7 +2,7 @@ import os
 import sqlite3
 
 DB_PATH = "bm.db"
-PAGE_CODE = "bm"
+PAGE_CODE = "bmbj"
 FICHIER_SORTIE = "bilan_contenus.txt"
 
 # Configuration du filtre :

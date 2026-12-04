@@ -148,7 +148,7 @@ def lancer_aime_ta_star():
 
             tags = [f"@{item['artiste_nom']}" for item in groupe]
             lignes_tags = [
-                " 🎶 ".join(tags[i:i + 5])
+                " 🎶 ".join(tags[i:i + 5]) + " 🎶"
                 for i in range(0, len(tags), 5)
             ]
             legende = "Aime ta star ❤️❤️❤️\n\n" + "\n".join(lignes_tags)
