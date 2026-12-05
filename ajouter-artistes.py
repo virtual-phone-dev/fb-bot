@@ -22,6 +22,10 @@ if not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (PAGE_CODE,)).fetc
     conn.close()
     raise SystemExit(f"❌ La page '{PAGE_CODE}' n'existe pas. Lance d'abord ajouter-page.py.")
     
+    
+nb_enregistres = 0
+
+
 for art in nouveaux_artistes:
     nom = art["nom"].strip()
     ecriture = art.get("ecriture", "0").strip() or "0"
@@ -120,13 +124,18 @@ for art in nouveaux_artistes:
         SELECT COUNT(*) FROM contenus WHERE artiste_id = ?
     """, (artiste_id,)).fetchone()[0]
 
+
     if nouvelle_video:
+        nb_enregistres += 1
         print(f"✅ {nom} (écriture: {ecriture}) -> Contenu: {contenu_id} ({nom_fichier}) | {ajoutees_ph} phrase(s) ajoutée(s) | Total en BD : {total_contenus} contenu(s)")
     elif ajoutees_ph > 0:
+        nb_enregistres += 1
         print(f"➕ {nom} ({contenu_id} / {nom_fichier}) : vidéo déjà enregistrée, {ajoutees_ph} nouvelle(s) phrase(s) ajoutée(s) | Total en BD : {total_contenus} contenu(s)")
     else:
         print(f"⏭️ {nom} ({contenu_id} / {nom_fichier}) : déjà enregistré | Total en BD : {total_contenus} contenu(s)")
-
+        
+        
 conn.commit()
 conn.close()
-print("\n🎉 Enregistrement terminé dans bm.db !")
+print(f"\n🎉 {nb_enregistres} artiste(s) enregistré(s) pour {PAGE_CODE} !")
+

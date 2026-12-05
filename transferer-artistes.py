@@ -1,3 +1,4 @@
+
 import sqlite3
 
 DB_PATH = "bm.db"

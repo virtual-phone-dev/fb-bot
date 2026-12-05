@@ -5,8 +5,9 @@ import requests
 
 DB_PATH = "bm.db"
 VERSION = "v27.0"
-PAGE_CODE = "bm"           # Code de la page cible (ex: "bm", "hfr", "bmcg"...)
-PAUSE_ENTRE_POSTS = 20     # Pause de sécurité entre deux posts Aime ta star
+PAGE_CODE = "bmcg"           # Code de la page cible (ex: "bm", "hfr", "bmcg"...)
+PAUSE_ENTRE_POSTS = 45     # Pause de sécurité entre deux posts Aime ta star
+
 
 def check_response(response, etape):
     try:
@@ -114,13 +115,14 @@ def lancer_aime_ta_star():
         femmes = []
 
         for art in artistes:
-            photo = cur.execute("""
+            photos = cur.execute("""
                 SELECT * FROM photos_stars
                 WHERE artiste_id = ?
-                ORDER BY nb_fois_utilisee ASC, rowid ASC LIMIT 1
-            """, (art["id"],)).fetchone()
+                ORDER BY nb_fois_utilisee ASC, rowid ASC
+            """, (art["id"],)).fetchall()
+            photo = next((p for p in photos if os.path.isfile(p["fichier"])), None)
 
-            if photo and os.path.isfile(photo["fichier"]):
+            if photo:
                 item = {
                     "artiste_nom": art["nom"],
                     "photo_id": photo["id"],

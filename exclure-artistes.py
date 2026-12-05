@@ -6,6 +6,7 @@ DB_PATH = "bm.db"
 FICHIER_EXCLUS = "pas_serieux.txt"
 PAGE_CODE = "bm"  # Mets None si tu veux chercher sur toutes les pages à la fois
 
+
 # ---------------- CONFIG DU FORMAT ----------------
 format_auto = 0          # détecte tout seul, ligne par ligne (recommandé)
 format_normal = 1        # noms ou liens, un par ligne

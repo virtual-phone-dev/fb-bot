@@ -6,7 +6,7 @@ DB_PATH = "bm.db"
 FICHIER_LISTE = "ajouter-nouveaux-artistes.txt"
 
 # ======================= CONFIG =======================
-page_code = "bm"    # page où sont créés les artistes absents de la base (seulement s'ils ont un lien)
+page_code = "bmbj"    # page où sont créés les artistes absents de la base (seulement s'ils ont un lien)
 serieux = 1
 ancien = 0          # les revenants repartent comme des nouveaux
 # ======================================================

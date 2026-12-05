@@ -6,15 +6,16 @@ DB_PATH = "bm.db"
 FICHIER_LISTE = "mettre-serieux.txt"
 
 # ======================= CONFIG =======================
-page_code = "bmbj"     # page où sont créés les artistes absents de la base (qui ont un lien)
+page_code = "bmfr"     # page où sont créés les artistes absents de la base (qui ont un lien)
 serieux = 1
 ancien = 1
 # ======================================================
 
 MOTIF_ID_SURNOM = re.compile(
-    r"^-?\s*(.+?)\s*\(\s*id\s*:\s*(.+?)\s*\|\s*surnom\s*:\s*(.+?)\s*\)\s*$",
+    r"^(?:-\s*|\[\d+\s*contenu\(s\)\]\s*)?(.+?)\s*\(\s*(?:(?:ancien|nouveau)\s*\|\s*)?id\s*:\s*(.+?)\s*\|\s*surnom\s*:\s*(.*?)\s*\)\s*$",
     re.IGNORECASE,
 )
+MOTIF_LIGNE_RESUME = re.compile(r"^-\s*Artistes avec\b.*:\s*\d+\s*$", re.IGNORECASE)
 MOTIF_PROFIL_ID = re.compile(r"[?&]id=(\d+)")
 
 
@@ -26,15 +27,35 @@ def nettoyer_id(texte):
     return re.sub(r"\s+", "-", nettoyer_texte(texte))
 
 
+def cle_lien(url):
+    """Identifie un profil Facebook, peu importe la fin du lien (/reels, &sk=reels_tab...)."""
+    if not url:
+        return None
+    m = MOTIF_PROFIL_ID.search(url)
+    if m:
+        return "id:" + m.group(1)
+    m = re.match(r"https?://(?:www\.|m\.|web\.)?(?:facebook|fb)\.com/([^/?#]+)", url.strip(), re.IGNORECASE)
+    if m and m.group(1).lower() != "profile.php":
+        return "u:" + m.group(1).lower()
+    return None
+
+
 def lire_entrees(lignes):
     entrees = []
     dernier = None  # dernier artiste lu, qui reçoit le lien en dessous
 
     for ligne in lignes:
+        if ligne.startswith("📊") or MOTIF_LIGNE_RESUME.match(ligne):
+            continue
+
         m = MOTIF_ID_SURNOM.match(ligne)
         if m:
-            dernier = {"nom": m.group(1).strip(), "id": m.group(2).strip(),
-                       "surnom": m.group(3).strip(), "lien": ""}
+            dernier = {
+                "nom": m.group(1).strip(),
+                "id": m.group(2).strip(),
+                "surnom": m.group(3).strip(),
+                "lien": "",
+            }
             entrees.append(dernier)
         elif ligne.startswith("http"):
             if dernier is None:
@@ -53,7 +74,7 @@ def lire_entrees(lignes):
     return entrees
 
 
-def chercher(cur, e, a_surnom):
+def chercher(cur, e, a_surnom, liens_bd):
     """Cherche sur toutes les pages, du critère le plus sûr au moins sûr."""
     base = "SELECT id, nom, page_code FROM artistes WHERE "
 
@@ -70,23 +91,31 @@ def chercher(cur, e, a_surnom):
             essais.append(("LOWER(surnom) = ?", (propre,)))
     if e["lien"]:
         essais.append(("lien_fb = ?", (e["lien"],)))
-        # Lien de profil : on cherche le numéro, peu importe la fin du lien
-        m = MOTIF_PROFIL_ID.search(e["lien"])
-        if m:
-            essais.append(("lien_fb LIKE ?", (f"%id={m.group(1)}%",)))
 
     for condition, params in essais:
         cur.execute(base + condition, params)
         resultats = cur.fetchall()
         if resultats:
             return resultats
+
+    k = cle_lien(e["lien"])
+    if k and k in liens_bd:
+        ids = liens_bd[k]
+        marques = ",".join("?" for _ in ids)
+        return cur.execute(f"SELECT id, nom, page_code FROM artistes WHERE id IN ({marques})", ids).fetchall()
+
     return []
 
 
 def creer_artiste(cur, e, a_surnom, a_ecriture):
     """Crée l'artiste sur page_code. Retourne (id, nom)."""
     nom = e["nom"]
-    art_id = e["id"] or nettoyer_id(nom)
+    base_id = e["id"] or nettoyer_id(nom)
+    art_id = base_id
+    i = 2
+    while cur.execute("SELECT 1 FROM artistes WHERE LOWER(id) = ?", (art_id.lower(),)).fetchone():
+        art_id = f"{base_id}-{i}"
+        i += 1
 
     colonnes = ["id", "page_code", "nom", "lien_fb", "serieux", "ancien"]
     valeurs = [art_id, page_code, nom, e["lien"], serieux, ancien]
@@ -118,6 +147,12 @@ if not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (page_code,)).fetc
     conn.close()
     raise SystemExit(f"❌ La page '{page_code}' n'existe pas dans la table pages.")
 
+liens_bd = {}
+for art_id, lien_fb in cur.execute("SELECT id, lien_fb FROM artistes WHERE lien_fb IS NOT NULL AND lien_fb != ''").fetchall():
+    k = cle_lien(lien_fb)
+    if k:
+        liens_bd.setdefault(k, []).append(art_id)
+
 print(f"serieux = {serieux} | ancien = {ancien} | création sur : {page_code}\n")
 
 modifies = 0
@@ -125,7 +160,7 @@ crees = 0
 deja_faits = set()
 
 for e in entrees:
-    resultats = chercher(cur, e, a_surnom)
+    resultats = chercher(cur, e, a_surnom, liens_bd)
 
     if resultats:
         for art_id, art_nom, art_page in resultats:

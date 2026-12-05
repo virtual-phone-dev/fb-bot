@@ -6,7 +6,7 @@ import requests
 from datetime import datetime
 
 import importlib.util
-spec = importlib.util.spec_from_file_location("config_musique", "config-musique.py")
+spec = importlib.util.spec_from_file_location("config_musique", "robot-publier-config-musique.py")
 config_musique = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(config_musique)
 ancien = config_musique.ancien
@@ -14,10 +14,11 @@ ancien = config_musique.ancien
 
 DB_PATH = "bm.db"
 VERSION = "v27.0"
-PAUSE_ENTRE_POSTS = 15        # Secondes de pause entre chaque artiste
+PAUSE_ENTRE_POSTS = 45        # Secondes de pause entre chaque artiste
 VERIFIER_CRENEAU_06H_14H = False # Mets True pour bloquer en dehors de 06h00 - 14h00
-PAGE_A_PUBLIER = "bmbj"   # None = toutes les pages
+PAGE_A_PUBLIER = "bmcg"   # None = toutes les pages
 RAFALE_NOUVEAUX = 30    # nombre maximum de nouveaux publiés par jour
+
 
 def check_response(response, etape):
     try:
@@ -129,13 +130,15 @@ def lancer_robot():
                 
                 
             if ancien == 0:
-                filtre_mode = "AND ancien = 0"
+                filtre_mode = "AND ancien = 0 AND COALESCE(revenu, 0) = 0"
             elif ancien == 1:
                 filtre_mode = "AND ancien = 1"
             elif ancien == 2:
                 filtre_mode = ""
+            elif ancien == 3:
+                filtre_mode = "AND ancien = 0 AND revenu = 1"
             else:
-                print(f"❌ Valeur invalide dans config-musique.py : ancien = {ancien} (mets 0, 1 ou 2).")
+                print(f"❌ Valeur invalide dans robot-publier-config-musique.py : ancien = {ancien} (mets 0, 1, 2 ou 3).")
                 return
 
 
@@ -159,22 +162,23 @@ def lancer_robot():
                 ORDER BY ancien DESC, rowid ASC
             """, (page_code, aujourdhui)).fetchall()
 
-            # 2) Ensuite la limite de la rafale
+            # 2) Fidèles : tous. Revenus : tous. Nouveaux : limités à RAFALE_NOUVEAUX par jour.
             fideles_a_publier = [a for a in artistes if a["ancien"] == 1]
-            nouveaux_dispo = [a for a in artistes if a["ancien"] != 1]
+            revenus_a_publier = [a for a in artistes if a["ancien"] != 1 and a["revenu"] == 1]
+            nouveaux_dispo = [a for a in artistes if a["ancien"] != 1 and not a["revenu"]]
 
             nouveaux_deja = cur.execute(
-                "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 AND ancien = 0 AND mois = ?",
+                "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 AND ancien = 0 AND COALESCE(revenu, 0) = 0 AND mois = ?",
                 (page_code, aujourdhui)
             ).fetchone()[0]
             reste = max(0, RAFALE_NOUVEAUX - nouveaux_deja)
 
             if len(nouveaux_dispo) > reste:
-                print(f"✂️ {len(nouveaux_dispo)} nouveaux disponibles, limités à {reste} aujourd'hui (rafale de {RAFALE_NOUVEAUX}).")
+                print(f"{len(nouveaux_dispo)} nouveaux disponibles, limités à {reste} aujourd'hui (rafale de {RAFALE_NOUVEAUX}).")
 
-            artistes = fideles_a_publier + nouveaux_dispo[:reste]
+            artistes = fideles_a_publier + revenus_a_publier + nouveaux_dispo[:reste]
+            
             total = fait + len(artistes)
-
             print(f"📊 Progression de départ (ancien={ancien}) : [{fait}/{total}]")
 
             if not artistes:
@@ -225,7 +229,7 @@ def lancer_robot():
                     else:
                         post_id = publier_photo(session, page_id, token, fichier, texte_final)
 
-                    cur.execute("UPDATE artistes SET mois = ? WHERE id = ?", (aujourdhui, art_id))
+                    cur.execute("UPDATE artistes SET mois = ?, revenu = 0 WHERE id = ?", (aujourdhui, art_id))
                     cur.execute("UPDATE contenus SET nb_fois_publie = nb_fois_publie + 1 WHERE id = ?", (contenu["id"],))
                     cur.execute("UPDATE phrases SET nb_fois_utilisee = nb_fois_utilisee + 1 WHERE id = ?", (phrase["id"],))
                     conn.commit()

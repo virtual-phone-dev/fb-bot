@@ -7,7 +7,7 @@ DB_PATH = "bm.db"
 DOSSIER_NOUVEAUX = r"C:\autres logiciels\blue music\nouveaux"
 FICHIER_NOTES = "liste.txt"
 FICHIER_SORTIE = "liste_artistes.py"
-PAGE_CODE = "bmbj"
+PAGE_CODE = "bmfr"
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png")
 
 def get_infos_artiste_bd(cur, nom):
@@ -56,6 +56,19 @@ def est_ligne_media_ou_lien_ou_phrase(ligne):
 
 with open(FICHIER_NOTES, "r", encoding="utf-8-sig") as f:
     texte_brut = f.read()
+
+
+# Ignore le résumé du bilan en haut du fichier
+texte_brut = re.sub(r"(?m)^[ \t]*📊.*$", "", texte_brut)
+texte_brut = re.sub(r"(?m)^[ \t]*-[ \t]*Artistes avec .*:[ \t]*\d+[ \t]*$", "", texte_brut)
+
+
+# Accepte aussi le format du bilan : [1 contenu(s)]  nom (ancien | id: x | surnom: y)
+MOTIF_ENTETE_BILAN = re.compile(
+    r"(?m)^[ \t]*\[\d+\s*contenu\(s\)\][ \t]*(.+?)[ \t]*\((?:ancien|nouveau)[ \t]*\|.*\)[ \t]*$"
+)
+texte_brut = MOTIF_ENTETE_BILAN.sub(r"**\n\1", texte_brut)
+
 
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()
@@ -243,4 +256,5 @@ afficher_categorie("⚠️ VIDÉOS IGNORÉES (SANS PHRASE '-')", alertes_sans_ph
 afficher_categorie("🚫 BLOCS IGNORÉS / INCOHÉRENCES (**)", alertes_incoherences)
 afficher_categorie("📁 FICHIERS ABSENTS SUR LE DISQUE", alertes_absents)
 
-print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) valide(s) générée(s) dans '{FICHIER_SORTIE}' !")
+#print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) . '{FICHIER_SORTIE}' pour '{PAGE_CODE}' !")
+print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) pour '{PAGE_CODE}' ")
