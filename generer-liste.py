@@ -58,16 +58,21 @@ with open(FICHIER_NOTES, "r", encoding="utf-8-sig") as f:
     texte_brut = f.read()
 
 
-# Ignore le résumé du bilan en haut du fichier
-texte_brut = re.sub(r"(?m)^[ \t]*📊.*$", "", texte_brut)
+# Ignore les résumés en haut du fichier (📊, 🔍, 📋, - Artistes avec...)
+texte_brut = re.sub(r"(?m)^[ \t]*(?:📊|🔍|📋).*$", "", texte_brut)
 texte_brut = re.sub(r"(?m)^[ \t]*-[ \t]*Artistes avec .*:[ \t]*\d+[ \t]*$", "", texte_brut)
 
-
-# Accepte aussi le format du bilan : [1 contenu(s)]  nom (ancien | id: x | surnom: y)
+# Accepte le format du bilan : [1 contenu(s)]  nom (ancien | id: x | surnom: y)
 MOTIF_ENTETE_BILAN = re.compile(
     r"(?m)^[ \t]*\[\d+\s*contenu\(s\)\][ \t]*(.+?)[ \t]*\((?:ancien|nouveau)[ \t]*\|.*\)[ \t]*$"
 )
 texte_brut = MOTIF_ENTETE_BILAN.sub(r"**\n\1", texte_brut)
+
+# Accepte le format sans photo : - bs officiel (id: bs-officiel | surnom: bs officiel)
+MOTIF_ENTETE_ID_SURNOM = re.compile(
+    r"(?m)^[ \t]*-?[ \t]*(.+?)[ \t]*\([ \t]*(?:(?:ancien|nouveau)[ \t]*\|[ \t]*)?id[ \t]*:[^|\n]+\|[ \t]*surnom[ \t]*:[^\n)]*\)[ \t]*$"
+)
+texte_brut = MOTIF_ENTETE_ID_SURNOM.sub(r"**\n\1", texte_brut)
 
 
 conn = sqlite3.connect(DB_PATH)

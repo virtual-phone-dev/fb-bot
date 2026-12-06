@@ -6,7 +6,7 @@ DB_PATH = "bm.db"
 FICHIER_LISTE = "transferer-artistes-special.txt"
 
 # ======================= CONFIG =======================
-page_cible = "bmcg"       # la page où les artistes de la liste vont (leur page_code devient celui-ci)
+page_cible = "bmbj"       # la page où les artistes de la liste vont (leur page_code devient celui-ci)
 simulation = False        # True = affiche sans rien modifier
 # ======================================================
 

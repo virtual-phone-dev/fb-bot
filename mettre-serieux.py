@@ -6,7 +6,7 @@ DB_PATH = "bm.db"
 FICHIER_LISTE = "mettre-serieux.txt"
 
 # ======================= CONFIG =======================
-page_code = "bmfr"     # page où sont créés les artistes absents de la base (qui ont un lien)
+page_code = "bmcg"     # page où sont créés les artistes absents de la base (qui ont un lien)
 serieux = 1
 ancien = 1
 # ======================================================
@@ -17,6 +17,7 @@ MOTIF_ID_SURNOM = re.compile(
 )
 MOTIF_LIGNE_RESUME = re.compile(r"^-\s*Artistes avec\b.*:\s*\d+\s*$", re.IGNORECASE)
 MOTIF_PROFIL_ID = re.compile(r"[?&]id=(\d+)")
+EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png", ".webp")
 
 
 def nettoyer_texte(texte):
@@ -40,12 +41,78 @@ def cle_lien(url):
     return None
 
 
-def lire_entrees(lignes):
+def est_media_lien_ou_phrase(ligne):
+    l_low = ligne.lower()
+    if l_low.startswith("http"):
+        return True
+    if l_low.endswith(EXTENSIONS_OK):
+        return True
+    if ligne.startswith("-") and not MOTIF_ID_SURNOM.match(ligne):
+        return True
+    return False
+
+
+def ligne_ignoree(ligne):
+    return (
+        ligne.startswith(("📊", "🔍", "📋"))
+        or bool(MOTIF_LIGNE_RESUME.match(ligne))
+    )
+
+
+def lire_entrees(texte_brut):
     entrees = []
-    dernier = None  # dernier artiste lu, qui reçoit le lien en dessous
+    lignes_non_vides = [l.strip() for l in texte_brut.splitlines() if l.strip()]
+
+    # Mode blocs '**' (format liste.txt avec ecriture / .mp4 / -phrases)
+    if "**" in lignes_non_vides:
+        sections = re.split(r"(?m)^\s*\*\*\s*$", texte_brut)
+        for sec in sections:
+            lignes = [l.strip() for l in sec.splitlines() if l.strip() and not ligne_ignoree(l.strip())]
+            if not lignes:
+                continue
+
+            if MOTIF_ID_SURNOM.match(lignes[0]):
+                entrees.extend(lire_entrees_simples(lignes))
+                continue
+
+            # Récupère les lignes avant le 1er lien / média / phrase (1 ligne = nom, 2 lignes = ecriture + nom)
+            entete = []
+            lien = ""
+            for l in lignes:
+                if est_media_lien_ou_phrase(l):
+                    if l.lower().startswith("http") and not lien:
+                        lien = l
+                elif not lien and len(entete) < 2:
+                    entete.append(re.sub(r"\s*--+\s*$", "", l).strip())
+
+            if len(entete) >= 2:
+                entrees.append({
+                    "nom": entete[1],
+                    "id": "",
+                    "surnom": "",
+                    "ecriture": entete[0],
+                    "lien": lien,
+                })
+            elif len(entete) == 1:
+                entrees.append({
+                    "nom": entete[0],
+                    "id": "",
+                    "surnom": "",
+                    "ecriture": "0",
+                    "lien": lien,
+                })
+        return entrees
+
+    # Mode simple / bilan (sans '**')
+    return lire_entrees_simples([l for l in lignes_non_vides if not ligne_ignoree(l)])
+
+
+def lire_entrees_simples(lignes):
+    entrees = []
+    dernier = None
 
     for ligne in lignes:
-        if ligne.startswith("📊") or MOTIF_LIGNE_RESUME.match(ligne):
+        if ligne_ignoree(ligne):
             continue
 
         m = MOTIF_ID_SURNOM.match(ligne)
@@ -54,21 +121,24 @@ def lire_entrees(lignes):
                 "nom": m.group(1).strip(),
                 "id": m.group(2).strip(),
                 "surnom": m.group(3).strip(),
+                "ecriture": "0",
                 "lien": "",
             }
             entrees.append(dernier)
-        elif ligne.startswith("http"):
+        elif ligne.lower().startswith("http"):
             if dernier is None:
-                entrees.append({"nom": "", "id": "", "surnom": "", "lien": ligne})
+                entrees.append({"nom": "", "id": "", "surnom": "", "ecriture": "0", "lien": ligne})
             elif not dernier["lien"]:
                 dernier["lien"] = ligne
+        elif est_media_lien_ou_phrase(ligne):
+            # Ignore les .mp4 / -phrases s'il y en a sans '**'
+            continue
         else:
-            # Une ligne peut contenir plusieurs noms séparés par des virgules
             for morceau in ligne.split(","):
-                nom_propre = re.sub(r"\s*--+\s*$", "", morceau).strip()  # "marc --" -> "marc"
+                nom_propre = re.sub(r"\s*--+\s*$", "", morceau).strip()
                 if not nom_propre:
                     continue
-                dernier = {"nom": nom_propre, "id": "", "surnom": "", "lien": ""}
+                dernier = {"nom": nom_propre, "id": "", "surnom": "", "ecriture": "0", "lien": ""}
                 entrees.append(dernier)
 
     return entrees
@@ -124,7 +194,7 @@ def creer_artiste(cur, e, a_surnom, a_ecriture):
         valeurs.append(e["surnom"] or nom)
     if a_ecriture:
         colonnes.append("ecriture")
-        valeurs.append("0")
+        valeurs.append(e.get("ecriture") or "0")
 
     marques = ", ".join("?" for _ in colonnes)
     cur.execute(f"INSERT INTO artistes ({', '.join(colonnes)}) VALUES ({marques})", valeurs)
@@ -132,9 +202,9 @@ def creer_artiste(cur, e, a_surnom, a_ecriture):
 
 
 with open(FICHIER_LISTE, "r", encoding="utf-8-sig") as f:
-    lignes = [l.strip() for l in f.readlines() if l.strip()]
+    texte_brut = f.read()
 
-entrees = lire_entrees(lignes)
+entrees = lire_entrees(texte_brut)
 
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()

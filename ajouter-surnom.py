@@ -13,8 +13,8 @@ cur.execute("UPDATE artistes SET surnom = nom WHERE surnom IS NULL OR surnom = '
 
 # 3. Mettre à jour tes surnoms personnalisés (cherche par id OU par nom)
 surnoms_connus = {
-    "mc christmas": "christmas",
-    "mg darwin": "darwin",
+    "one pegaze": "pegaze",
+    "will nozarachi": "will",
 }
 for cle, sur in surnoms_connus.items():
     cle_id = cle.lower().strip().replace(" ", "-")
