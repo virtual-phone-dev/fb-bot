@@ -3,13 +3,13 @@ import sqlite3
 
 DB_PATH = "bm.db"
 PAGE_CODE = "bmcg"
-FICHIER_SORTIE = "bilan_contenus.txt"
+FICHIER_SORTIE = "bilan-contenus.txt"
 
 # Configuration du filtre :
 # 1 = uniquement les anciens fidèles (serieux = 1, ancien = 1)
 # 0 = uniquement les nouveaux sérieux (serieux = 1, ancien = 0)
 # 2 = tous les artistes sérieux (serieux = 1, anciens + nouveaux)
-FILTRE_ANCIEN = 0
+FILTRE_ANCIEN = 1
 
 
 conn = sqlite3.connect(DB_PATH)
@@ -41,7 +41,7 @@ nb_zero_contenu = sum(1 for r in resultats if r[5] == 0)
 nb_moins_de_5 = sum(1 for r in resultats if r[5] < 5)
 
 lignes = [
-    f"📊 Bilan des contenus ({nb_total} artistes | {label_filtre}) :",
+    f"📊 Bilan des contenus ({nb_total} artistes | {label_filtre}) pour {PAGE_CODE}",
     f"   - Artistes avec 0 contenu       : {nb_zero_contenu}",
     f"   - Artistes avec moins de 5 vidéos : {nb_moins_de_5}\n"
 ]
@@ -59,5 +59,5 @@ with open(FICHIER_SORTIE, "w", encoding="utf-8") as f:
     f.write(contenu)
 
 conn.close()
-print(f"✅ Bilan enregistré dans '{FICHIER_SORTIE}' !")
+print(f"✅ Bilan de '{PAGE_CODE}' enregistré dans '{FICHIER_SORTIE}' !")
 os.startfile(FICHIER_SORTIE)

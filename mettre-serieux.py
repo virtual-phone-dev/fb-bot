@@ -11,11 +11,13 @@ serieux = 1
 ancien = 1
 # ======================================================
 
+
 MOTIF_ID_SURNOM = re.compile(
     r"^(?:-\s*|\[\d+\s*contenu\(s\)\]\s*)?(.+?)\s*\(\s*(?:(?:ancien|nouveau)\s*\|\s*)?id\s*:\s*(.+?)\s*\|\s*surnom\s*:\s*(.*?)\s*\)\s*$",
     re.IGNORECASE,
 )
 MOTIF_LIGNE_RESUME = re.compile(r"^-\s*Artistes avec\b.*:\s*\d+\s*$", re.IGNORECASE)
+MOTIF_ENTETE_RAPPORT = re.compile(r"^.+,\s*\d+\s*artistes?\s*$", re.IGNORECASE)
 MOTIF_PROFIL_ID = re.compile(r"[?&]id=(\d+)")
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png", ".webp")
 
@@ -56,6 +58,7 @@ def ligne_ignoree(ligne):
     return (
         ligne.startswith(("📊", "🔍", "📋"))
         or bool(MOTIF_LIGNE_RESUME.match(ligne))
+        or bool(MOTIF_ENTETE_RAPPORT.match(ligne))
     )
 
 
@@ -75,7 +78,6 @@ def lire_entrees(texte_brut):
                 entrees.extend(lire_entrees_simples(lignes))
                 continue
 
-            # Récupère les lignes avant le 1er lien / média / phrase (1 ligne = nom, 2 lignes = ecriture + nom)
             entete = []
             lien = ""
             for l in lignes:
@@ -103,7 +105,7 @@ def lire_entrees(texte_brut):
                 })
         return entrees
 
-    # Mode simple / bilan (sans '**')
+    # Mode simple / bilan / rapport (sans '**')
     return lire_entrees_simples([l for l in lignes_non_vides if not ligne_ignoree(l)])
 
 
@@ -131,7 +133,6 @@ def lire_entrees_simples(lignes):
             elif not dernier["lien"]:
                 dernier["lien"] = ligne
         elif est_media_lien_ou_phrase(ligne):
-            # Ignore les .mp4 / -phrases s'il y en a sans '**'
             continue
         else:
             for morceau in ligne.split(","):
@@ -144,35 +145,45 @@ def lire_entrees_simples(lignes):
     return entrees
 
 
-def chercher(cur, e, a_surnom, liens_bd):
-    """Cherche sur toutes les pages, du critère le plus sûr au moins sûr."""
-    base = "SELECT id, nom, page_code FROM artistes WHERE "
-
-    essais = []
+def chercher(cur, e, a_surnom, liens_bd, index_noms_bd, index_ecritures_bd):
+    """Cherche sur toutes les pages : id, nom, surnom, ecriture/ecriture2/ecriture3, puis lien."""
     if e["id"]:
-        essais.append(("LOWER(id) = ?", (e["id"].lower(),)))
+        res = cur.execute(
+            "SELECT id, nom, page_code FROM artistes WHERE LOWER(id) = ?",
+            (e["id"].lower(),),
+        ).fetchall()
+        if res:
+            return res
+
     if e["surnom"] and a_surnom:
-        essais.append(("LOWER(surnom) = ?", (nettoyer_texte(e["surnom"]),)))
+        cle_s = nettoyer_texte(e["surnom"])
+        if cle_s in index_noms_bd:
+            return index_noms_bd[cle_s]
+
     if e["nom"]:
         propre = nettoyer_texte(e["nom"])
         slug = propre.replace(" ", "-")
-        essais.append(("(LOWER(id) = ? OR LOWER(nom) = ?)", (slug, propre)))
-        if a_surnom:
-            essais.append(("LOWER(surnom) = ?", (propre,)))
+        for cle in (propre, slug):
+            if cle in index_noms_bd:
+                return index_noms_bd[cle]
+        if propre in index_ecritures_bd:
+            return index_ecritures_bd[propre]
+
     if e["lien"]:
-        essais.append(("lien_fb = ?", (e["lien"],)))
+        res = cur.execute(
+            "SELECT id, nom, page_code FROM artistes WHERE lien_fb = ?",
+            (e["lien"],),
+        ).fetchall()
+        if res:
+            return res
 
-    for condition, params in essais:
-        cur.execute(base + condition, params)
-        resultats = cur.fetchall()
-        if resultats:
-            return resultats
-
-    k = cle_lien(e["lien"])
-    if k and k in liens_bd:
-        ids = liens_bd[k]
-        marques = ",".join("?" for _ in ids)
-        return cur.execute(f"SELECT id, nom, page_code FROM artistes WHERE id IN ({marques})", ids).fetchall()
+        k = cle_lien(e["lien"])
+        if k and k in liens_bd:
+            ids = liens_bd[k]
+            marques = ",".join("?" for _ in ids)
+            return cur.execute(
+                f"SELECT id, nom, page_code FROM artistes WHERE id IN ({marques})", ids
+            ).fetchall()
 
     return []
 
@@ -207,6 +218,7 @@ with open(FICHIER_LISTE, "r", encoding="utf-8-sig") as f:
 entrees = lire_entrees(texte_brut)
 
 conn = sqlite3.connect(DB_PATH)
+conn.row_factory = sqlite3.Row
 cur = conn.cursor()
 
 cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
@@ -218,10 +230,30 @@ if not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (page_code,)).fetc
     raise SystemExit(f"❌ La page '{page_code}' n'existe pas dans la table pages.")
 
 liens_bd = {}
-for art_id, lien_fb in cur.execute("SELECT id, lien_fb FROM artistes WHERE lien_fb IS NOT NULL AND lien_fb != ''").fetchall():
-    k = cle_lien(lien_fb)
-    if k:
-        liens_bd.setdefault(k, []).append(art_id)
+index_noms_bd = {}
+index_ecritures_bd = {}
+
+for r in cur.execute("SELECT * FROM artistes").fetchall():
+    item = (r["id"], r["nom"], r["page_code"])
+
+    if r["lien_fb"]:
+        k = cle_lien(r["lien_fb"])
+        if k:
+            liens_bd.setdefault(k, []).append(r["id"])
+
+    for col in ("id", "nom", "surnom"):
+        if col in cols and r[col]:
+            cle = nettoyer_texte(r[col])
+            liste = index_noms_bd.setdefault(cle, [])
+            if item not in liste:
+                liste.append(item)
+
+    for col_e in ("ecriture", "ecriture2", "ecriture3"):
+        if col_e in cols and r[col_e] and r[col_e].strip() not in ("", "0"):
+            cle_e = nettoyer_texte(r[col_e])
+            liste = index_ecritures_bd.setdefault(cle_e, [])
+            if item not in liste:
+                liste.append(item)
 
 print(f"serieux = {serieux} | ancien = {ancien} | création sur : {page_code}\n")
 
@@ -230,7 +262,7 @@ crees = 0
 deja_faits = set()
 
 for e in entrees:
-    resultats = chercher(cur, e, a_surnom, liens_bd)
+    resultats = chercher(cur, e, a_surnom, liens_bd, index_noms_bd, index_ecritures_bd)
 
     if resultats:
         for art_id, art_nom, art_page in resultats:
@@ -246,7 +278,6 @@ for e in entrees:
             print(f"✅ {art_nom} ({art_id}) [{art_page}]")
         continue
 
-    # Introuvable : on le crée seulement s'il a un nom ET un lien
     if e["nom"] and e["lien"]:
         art_id, art_nom = creer_artiste(cur, e, a_surnom, a_ecriture)
         deja_faits.add(art_id)

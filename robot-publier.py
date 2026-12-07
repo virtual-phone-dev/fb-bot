@@ -14,7 +14,7 @@ ancien = config_musique.ancien
 
 DB_PATH = "bm.db"
 VERSION = "v27.0"
-PAUSE_ENTRE_POSTS = 45        # Secondes de pause entre chaque artiste
+PAUSE_ENTRE_POSTS = 15        # Secondes de pause entre chaque artiste
 VERIFIER_CRENEAU_06H_14H = False # Mets True pour bloquer en dehors de 06h00 - 14h00
 PAGE_A_PUBLIER = "bmfr"   # None = toutes les pages
 RAFALE_NOUVEAUX = 30    # nombre maximum de nouveaux publiés par jour
