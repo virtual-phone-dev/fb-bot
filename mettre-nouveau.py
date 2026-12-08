@@ -6,16 +6,24 @@ DB_PATH = "bm.db"
 FICHIER_LISTE = "mettre-nouveau.txt"
 
 # ======================= CONFIG =======================
-page_code = "bm"        # page cible (ou None pour laisser chaque artiste sur sa page actuelle)
+page_code = 0           # page cible (ex: "bmfr", ou 0 pour laisser chaque artiste sur sa page actuelle)
 serieux = 1
 ancien = 0
-simulation = 0          # 1 = simulation (affiche sans modifier) | 0 = modifie vraiment la BD
+simulation = 1          # 1 = simulation (affiche sans modifier) | 0 = modifie vraiment la BD
 # ======================================================
 
 if simulation not in (0, 1):
     raise SystemExit("❌ 'simulation' doit valoir 1 (simulation) ou 0 (pas de simulation).")
 
+page_cible = None if page_code in (0, None, "", "0") else str(page_code).strip()
+
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png", ".webp")
+MOTIF_ID_SURNOM = re.compile(
+    r"^(?:-\s*|\[\d+\s*contenu\(s\)\]\s*)?(.+?)\s*\(\s*(?:(?:ancien|nouveau)\s*\|\s*)?id\s*:\s*(.+?)\s*\|\s*surnom\s*:\s*(.*?)\s*\)\s*$",
+    re.IGNORECASE,
+)
+MOTIF_LIGNE_RESUME = re.compile(r"^-\s*Artistes avec\b.*:\s*\d+\s*$", re.IGNORECASE)
+MOTIF_ENTETE_RAPPORT = re.compile(r"^.+,\s*\d+\s*artistes?\s*$", re.IGNORECASE)
 
 
 def nettoyer_texte(texte):
@@ -49,68 +57,127 @@ def est_media_lien_ou_phrase(ligne):
         return True
     if l_low.endswith(EXTENSIONS_OK):
         return True
-    if ligne.startswith("-"):
+    if ligne.startswith("-") and not MOTIF_ID_SURNOM.match(ligne):
         return True
     return False
+
+
+def ligne_ignoree(ligne):
+    return (
+        ligne.startswith(("📊", "🔍", "📋"))
+        or bool(MOTIF_LIGNE_RESUME.match(ligne))
+        or bool(MOTIF_ENTETE_RAPPORT.match(ligne))
+    )
+
+
+def lire_entrees_simples(lignes):
+    entrees = []
+    dernier = None
+
+    for ligne in lignes:
+        if ligne_ignoree(ligne):
+            continue
+
+        m = MOTIF_ID_SURNOM.match(ligne)
+        if m:
+            dernier = {
+                "nom": m.group(1).strip(),
+                "id": m.group(2).strip(),
+                "surnom": m.group(3).strip(),
+                "ecriture": "0",
+                "lien": "",
+            }
+            entrees.append(dernier)
+        elif ligne.lower().startswith("http"):
+            if dernier is None:
+                entrees.append({"nom": "", "id": "", "surnom": "", "ecriture": "0", "lien": ligne})
+            elif not dernier["lien"]:
+                dernier["lien"] = ligne
+        elif est_media_lien_ou_phrase(ligne):
+            continue
+        else:
+            for morceau in ligne.split(","):
+                nom_propre = re.sub(r"\s*--+\s*$", "", morceau).strip()
+                if nom_propre:
+                    dernier = {"nom": nom_propre, "id": "", "surnom": "", "ecriture": "0", "lien": ""}
+                    entrees.append(dernier)
+
+    return entrees
 
 
 def lire_entrees(texte_brut):
     entrees = []
     incoherences = []
 
-    premiere_ligne = next((l.strip() for l in texte_brut.splitlines() if l.strip()), "")
-    if premiere_ligne != "**":
-        incoherences.append("Le fichier ne commence pas par '**' (le 1er bloc risque d'être ignoré).")
+    lignes_utiles = [
+        l.strip() for l in texte_brut.splitlines()
+        if l.strip() and not ligne_ignoree(l.strip())
+    ]
 
-    sections = re.split(r"(?m)^\s*\*\*\s*$", texte_brut)
+    # Mode blocs '**' (format liste.txt)
+    if "**" in lignes_utiles:
+        premiere_ligne = lignes_utiles[0] if lignes_utiles else ""
+        debut_sans_etoiles = (premiere_ligne != "**")
+        if debut_sans_etoiles and not MOTIF_ID_SURNOM.match(premiere_ligne):
+            incoherences.append("Le fichier ne commence pas par '**' (le 1er bloc risque d'être ignoré).")
 
-    for idx, sec in enumerate(sections):
-        lignes = [l.strip() for l in sec.splitlines() if l.strip()]
-        if not lignes:
-            continue
-
-        if idx == 0 and premiere_ligne != "**":
-            nom_suspect = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
-            incoherences.append(f"'{nom_suspect}' : '**' manquant au début, bloc ignoré.")
-            continue
-
-        if est_media_lien_ou_phrase(lignes[0]):
-            incoherences.append(f"Section #{idx} : nom d'artiste manquant après '**' (trouvé '{lignes[0]}').")
-            continue
-
-        # Détection de la ligne 'ecriture' stylisée juste au-dessus du nom (ex: MĮSS BØY / miss boy)
-        if len(lignes) >= 2 and not est_media_lien_ou_phrase(lignes[1]):
-            ecriture = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
-            nom = re.sub(r"\s*--+\s*$", "", lignes[1]).strip()
-            debut_suite = 2
-        else:
-            ecriture = "0"
-            nom = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
-            debut_suite = 1
-
-        lien_fb = ""
-        oubli_etoiles = False
-        for l in lignes[debut_suite:]:
-            if l.lower().startswith("http"):
-                if not lien_fb:
-                    lien_fb = l
-            elif l.lower().endswith(EXTENSIONS_OK) or l.startswith("-"):
+        sections = re.split(r"(?m)^\s*\*\*\s*$", texte_brut)
+        for idx, sec in enumerate(sections):
+            lignes = [l.strip() for l in sec.splitlines() if l.strip() and not ligne_ignoree(l.strip())]
+            if not lignes:
                 continue
+
+            if idx == 0 and debut_sans_etoiles:
+                if MOTIF_ID_SURNOM.match(lignes[0]):
+                    entrees.extend(lire_entrees_simples(lignes))
+                else:
+                    nom_suspect = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
+                    incoherences.append(f"'{nom_suspect}' : '**' manquant au début, bloc ignoré.")
+                continue
+
+            if MOTIF_ID_SURNOM.match(lignes[0]):
+                entrees.extend(lire_entrees_simples(lignes))
+                continue
+
+            if est_media_lien_ou_phrase(lignes[0]):
+                incoherences.append(f"Section #{idx} : nom d'artiste manquant après '**' (trouvé '{lignes[0]}').")
+                continue
+
+            if len(lignes) >= 2 and not est_media_lien_ou_phrase(lignes[1]):
+                ecriture = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
+                nom = re.sub(r"\s*--+\s*$", "", lignes[1]).strip()
+                debut_suite = 2
             else:
-                incoherences.append(
-                    f"Ligne non reconnue '{l}' dans le bloc de '{nom}' (oubli probable de '**'). Bloc ignoré."
-                )
-                oubli_etoiles = True
-                break
+                ecriture = "0"
+                nom = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
+                debut_suite = 1
 
-        if not oubli_etoiles:
-            entrees.append({"nom": nom, "ecriture": ecriture, "lien": lien_fb})
+            lien_fb = ""
+            oubli_etoiles = False
+            for l in lignes[debut_suite:]:
+                if l.lower().startswith("http"):
+                    if not lien_fb:
+                        lien_fb = l
+                elif l.lower().endswith(EXTENSIONS_OK) or (l.startswith("-") and not MOTIF_ID_SURNOM.match(l)):
+                    continue
+                else:
+                    incoherences.append(
+                        f"Ligne non reconnue '{l}' dans le bloc de '{nom}' (oubli probable de '**'). Bloc ignoré."
+                    )
+                    oubli_etoiles = True
+                    break
 
-    return entrees, incoherences
+            if not oubli_etoiles:
+                entrees.append({"nom": nom, "id": "", "surnom": "", "ecriture": ecriture, "lien": lien_fb})
+
+        return entrees, incoherences
+
+    # Mode bilan / simple / rapport (sans '**')
+    return lire_entrees_simples(lignes_utiles), incoherences
 
 
 def tables_liees(cur):
-    """Autres tables avec page_code ET artiste_id (ex: photos_stars) : elles suivent l'artiste."""
+    """Autres tables avec page_code ET artiste_id : elles suivent l'artiste."""
     resultat = []
     for (t,) in cur.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
         if t == "artistes":
@@ -138,41 +205,57 @@ a_surnom = "surnom" in cols
 a_ecriture = "ecriture" in cols
 a_lien_fb = "lien_fb" in cols
 
-if page_code is not None and not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (page_code,)).fetchone():
+if page_cible is not None and not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (page_cible,)).fetchone():
     conn.close()
-    raise SystemExit(f"❌ La page '{page_code}' n'existe pas dans la table pages.")
+    raise SystemExit(f"❌ La page '{page_cible}' n'existe pas dans la table pages.")
 
-# Index des liens enregistrés : clé du profil -> ids des artistes
 liens_bd = {}
-if a_lien_fb:
-    for r in cur.execute("SELECT id, lien_fb FROM artistes WHERE lien_fb IS NOT NULL AND lien_fb != ''").fetchall():
+index_noms_bd = {}
+index_ecritures_bd = {}
+
+for r in cur.execute("SELECT * FROM artistes").fetchall():
+    if a_lien_fb and r["lien_fb"]:
         k = cle_lien(r["lien_fb"])
         if k:
-            liens_bd.setdefault(k, []).append(r["id"])
+            liens_bd.setdefault(k, []).append(r)
+
+    for col in ("id", "nom", "surnom"):
+        if col in cols and r[col]:
+            cle = nettoyer_texte(r[col])
+            liste = index_noms_bd.setdefault(cle, [])
+            if all(x["id"] != r["id"] for x in liste):
+                liste.append(r)
+
+    for col_e in ("ecriture", "ecriture2", "ecriture3"):
+        if col_e in cols and r[col_e] and r[col_e].strip() not in ("", "0"):
+            cle_e = nettoyer_texte(r[col_e])
+            liste = index_ecritures_bd.setdefault(cle_e, [])
+            if all(x["id"] != r["id"] for x in liste):
+                liste.append(r)
 
 
 def trouver(e):
-    propre = nettoyer_texte(e["nom"])
-    slug_simple = propre.replace(" ", "-")
-    slug_sans_acc = sans_accents_slug(e["nom"])
+    if e["id"] and e["id"].lower() in index_noms_bd:
+        return index_noms_bd[e["id"].lower()], "id"
 
-    cond = "LOWER(id) = ? OR LOWER(id) = ? OR LOWER(nom) = ?"
-    params = [slug_simple, slug_sans_acc, propre]
-    if a_surnom:
-        cond += " OR LOWER(surnom) = ?"
-        params.append(propre)
+    if e["surnom"] and a_surnom:
+        cle_s = nettoyer_texte(e["surnom"])
+        if cle_s in index_noms_bd:
+            return index_noms_bd[cle_s], "surnom"
 
-    rows = cur.execute(f"SELECT * FROM artistes WHERE {cond}", params).fetchall()
-    if rows:
-        return rows, "nom"
+    if e["nom"]:
+        propre = nettoyer_texte(e["nom"])
+        slug_simple = propre.replace(" ", "-")
+        slug_sans_acc = sans_accents_slug(e["nom"])
+        for c in (propre, slug_simple, slug_sans_acc):
+            if c in index_noms_bd:
+                return index_noms_bd[c], "nom"
+        if propre in index_ecritures_bd:
+            return index_ecritures_bd[propre], "ecriture"
 
     k = cle_lien(e["lien"])
     if k and k in liens_bd:
-        ids = liens_bd[k]
-        rows = cur.execute(
-            f"SELECT * FROM artistes WHERE id IN ({','.join('?' * len(ids))})", ids
-        ).fetchall()
-        return rows, "lien"
+        return liens_bd[k], "lien"
 
     return [], None
 
@@ -186,7 +269,7 @@ introuvables = []
 deja_faits = set()
 
 for e in entrees:
-    nom = e["nom"]
+    nom = e["nom"] or e["lien"]
     rows, par = trouver(e)
 
     if not rows:
@@ -221,7 +304,7 @@ for e in entrees:
     if art["ancien"] == 1:
         incoherences.append(f"'{art['nom']}' ({art_id}) était fidèle (ancien=1) -> passé à nouveau (ancien=0).")
 
-    cible_page = page_code if page_code is not None else art["page_code"]
+    cible_page = page_cible if page_cible is not None else art["page_code"]
     change_page = (art["page_code"] != cible_page)
     change_statut = (art["serieux"] != serieux or art["ancien"] != ancien)
 
@@ -249,17 +332,20 @@ for e in entrees:
 if not simulation:
     conn.commit()
 
-nb_nouveaux = cur.execute(
-    "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 AND ancien = 0"
-    if page_code is not None else
-    "SELECT COUNT(*) FROM artistes WHERE serieux = 1 AND ancien = 0",
-    (page_code,) if page_code is not None else (),
-).fetchone()[0]
+nb_nouveaux = None
+if page_cible is not None:
+    nb_nouveaux = cur.execute(
+        "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 AND ancien = 0",
+        (page_cible,),
+    ).fetchone()[0]
+
 conn.close()
 
 # ============================ RAPPORT ============================
-titre_page = page_code if page_code is not None else "toutes pages (sans déplacement)"
-print(f"{'🧪 SIMULATION - ' if simulation else ''}Page : {titre_page} | serieux = {serieux} | ancien = {ancien}\n")
+if page_cible is not None:
+    print(f"{'🧪 SIMULATION - ' if simulation else ''}Page : {page_cible} | serieux = {serieux} | ancien = {ancien}\n")
+else:
+    print(f"{'🧪 SIMULATION - ' if simulation else ''}serieux = {serieux} | ancien = {ancien}\n")
 
 print(f"🆕 {len(modifies)} artiste(s) {'qui seraient passés' if simulation else 'passés'} en nouveau :")
 for m in modifies:
@@ -285,5 +371,6 @@ if incoherences:
     for i in incoherences:
         print(f"  - {i}")
 
-note = " (avant application, simulation)" if simulation else ""
-print(f"\n👥 Nouveaux sur '{titre_page}' : {nb_nouveaux}{note}")
+if page_cible is not None:
+    note = " (avant application, simulation)" if simulation else ""
+    print(f"\n👥 Nouveaux sur '{page_cible}' : {nb_nouveaux}{note}")

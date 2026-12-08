@@ -1,4 +1,3 @@
-
 import os
 import re
 import sqlite3
@@ -9,7 +8,7 @@ import unicodedata
 DB_PATH = "bm.db"
 
 # ======================= CONFIG =======================
-FICHIER_ENTREE = "rapport bmcg.txt"   # ou passe un fichier en argument : python nettoyer-rapport.py "rapport bmcg.txt"
+FICHIER_ENTREE = "rapport bmfr.txt"   # ou passe un fichier en argument : python nettoyer-rapport.py "rapport bmcg.txt"
 FICHIER_SORTIE = "nettoyer-rapport.txt"
 OUVRIR_BLOC_NOTES = True
 # ======================================================
@@ -81,13 +80,14 @@ for a in artistes_rows:
         index_surnom.setdefault(normaliser(a["surnom"]), []).append(a)
     if a["id"]:
         index_id.setdefault(normaliser(a["id"]), []).append(a)
-        
+
 conn.close()
 
 artistes_valides = {}       # art_id -> nom à afficher dans le rapport
 pages_ignorees = {}         # nom_page -> nb occurrences
 non_trouves = {}            # texte -> nb occurrences
 incoherences = []
+exclus_revenus = []         # artistes avec serieux=0 qui ont liké
 occurrences_noms = {}       # texte normalisé -> liste des variantes rencontrées
 
 for ligne in lignes:
@@ -142,9 +142,12 @@ for ligne in lignes:
                 f"'{ligne}' trouvé via '{par}', mais son champ ecriture en BD est '{ecriture_bd}'."
             )
         if art["serieux"] == 0:
-            incoherences.append(
-                f"'{nom_affiche}' ({art_id}) est marqué pas sérieux (serieux=0) dans la BD."
-            )
+            exclus_revenus.append({
+                "nom_affiche": nom_affiche,
+                "nom_bd": art["nom"],
+                "id": art_id,
+                "page": art["page_code"],
+            })
         if page_attendue and art["page_code"] != page_attendue:
             incoherences.append(
                 f"'{nom_affiche}' ({art_id}) est sur la page '{art['page_code']}' en BD (pas sur '{page_attendue}')."
@@ -186,7 +189,17 @@ if incoherences:
         print(f"   - {inc}")
     print()
 
-if not non_trouves and not incoherences:
+if exclus_revenus:
+    exclus_tries = sorted(exclus_revenus, key=lambda x: cle_tri(x["nom_affiche"]))
+    print(f"🔄 EXCLUS QUI ONT LIKÉ ({len(exclus_tries)}) — prêts à remettre en nouveau (serieux=1, ancien=0) :")
+    for ex in exclus_tries:
+        print(f"   - {ex['nom_affiche']} (id: {ex['id']} | page: {ex['page']})")
+    print("\n   📋 À copier-coller directement dans ajouter-artistes-revenue.txt :")
+    for ex in exclus_tries:
+        print(f"   {ex['nom_bd']}")
+    print()
+
+if not non_trouves and not incoherences and not exclus_revenus:
     print("✨ Aucune anomalie détectée.")
 
 if OUVRIR_BLOC_NOTES:

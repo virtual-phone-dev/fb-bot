@@ -1,10 +1,18 @@
 import sqlite3
-conn = sqlite3.connect("bm.db")
-cols = [c[1] for c in conn.execute("PRAGMA table_info(artistes)")]
-if "revenu" not in cols:
-    conn.execute("ALTER TABLE artistes ADD COLUMN revenu INTEGER DEFAULT 0")
-    print("✅ Colonne revenu créée")
+
+DB_PATH = "bm.db"
+
+conn = sqlite3.connect(DB_PATH)
+cur = conn.cursor()
+
+cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+
+if "jamais" in cols:
+    print("ℹ️ La colonne 'jamais' existe déjà dans la table artistes.")
 else:
-    print("ℹ️ La colonne revenu existe déjà")
-conn.commit()
+    cur.execute("ALTER TABLE artistes ADD COLUMN jamais INTEGER NOT NULL DEFAULT 0")
+    conn.commit()
+    total = cur.execute("SELECT COUNT(*) FROM artistes").fetchone()[0]
+    print(f"✅ Colonne 'jamais' ajoutée (valeur par défaut = 0 pour les {total} artistes).")
+
 conn.close()

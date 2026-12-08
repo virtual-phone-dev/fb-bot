@@ -2,14 +2,14 @@ import os
 import sqlite3
 
 DB_PATH = "bm.db"
-PAGE_CODE = "bmcg"
+PAGE_CODE = "bmfr"
 FICHIER_SORTIE = "bilan-contenus.txt"
 
 # Configuration du filtre :
 # 1 = uniquement les anciens fidèles (serieux = 1, ancien = 1)
 # 0 = uniquement les nouveaux sérieux (serieux = 1, ancien = 0)
 # 2 = tous les artistes sérieux (serieux = 1, anciens + nouveaux)
-FILTRE_ANCIEN = 1
+FILTRE_ANCIEN = 0
 
 
 conn = sqlite3.connect(DB_PATH)

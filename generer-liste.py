@@ -10,6 +10,7 @@ FICHIER_SORTIE = "liste_artistes.py"
 PAGE_CODE = "bmfr"
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png")
 
+
 def get_infos_artiste_bd(cur, nom):
     nom_clean = nom.strip()
     art_id = re.sub(r"\s+", "-", nom_clean.lower())
@@ -25,28 +26,40 @@ def get_infos_artiste_bd(cur, nom):
         return row[0], row[1]
     return None, 0
 
-def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases):
-    if not artiste_id_bd:
-        return False, False
-    ct = cur.execute("""
-        SELECT id FROM contenus
-        WHERE artiste_id = ? AND fichier = ?
-    """, (artiste_id_bd, chemin_fichier)).fetchone()
-    if not ct:
-        return False, False
 
-    contenu_id = ct[0]
+def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases, lien_contenu):
+    if artiste_id_bd:
+        ct = cur.execute("""
+            SELECT id, COALESCE(lien_contenu, '') FROM contenus
+            WHERE artiste_id = ? AND LOWER(fichier) = LOWER(?)
+        """, (artiste_id_bd, chemin_fichier)).fetchone()
+    else:
+        ct = cur.execute("""
+            SELECT id, COALESCE(lien_contenu, '') FROM contenus
+            WHERE LOWER(fichier) = LOWER(?)
+        """, (chemin_fichier,)).fetchone()
+
+    if not ct:
+        return False, False, False
+
+    contenu_id, lien_bd = ct
+    lien_ajoute = False
+    if lien_contenu and not lien_bd.strip():
+        cur.execute("UPDATE contenus SET lien_contenu = ? WHERE id = ?", (lien_contenu, contenu_id))
+        lien_ajoute = True
+
     phrases_bd = {
         r[0].strip() for r in cur.execute("""
             SELECT texte FROM phrases WHERE id LIKE ?
         """, (f"{contenu_id}-ph%",)).fetchall()
     }
     nouvelles_ph = [p for p in phrases if p.strip() not in phrases_bd]
-    return True, (len(nouvelles_ph) > 0)
+    return True, (len(nouvelles_ph) > 0), lien_ajoute
+
 
 def est_ligne_media_ou_lien_ou_phrase(ligne):
     l_low = ligne.lower()
-    if l_low.startswith("http") and ("facebook.com" in l_low or "fb.watch" in l_low or "fb.com" in l_low):
+    if l_low.startswith("http"):
         return True
     if l_low.endswith(EXTENSIONS_OK):
         return True
@@ -54,9 +67,9 @@ def est_ligne_media_ou_lien_ou_phrase(ligne):
         return True
     return False
 
+
 with open(FICHIER_NOTES, "r", encoding="utf-8-sig") as f:
     texte_brut = f.read()
-
 
 # Ignore les résumés en haut du fichier (📊, 🔍, 📋, - Artistes avec...)
 texte_brut = re.sub(r"(?m)^[ \t]*(?:📊|🔍|📋).*$", "", texte_brut)
@@ -77,6 +90,13 @@ texte_brut = MOTIF_ENTETE_ID_SURNOM.sub(r"**\n\1", texte_brut)
 
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()
+
+# Crée la colonne lien_contenu dans contenus si absente
+cols_contenus = [c[1] for c in cur.execute("PRAGMA table_info(contenus)").fetchall()]
+if "lien_contenu" not in cols_contenus:
+    cur.execute("ALTER TABLE contenus ADD COLUMN lien_contenu TEXT DEFAULT ''")
+    conn.commit()
+    print("🧱 Colonne 'lien_contenu' ajoutée à la table contenus.\n")
 
 entrees_finales = []
 bilans_artistes = []
@@ -136,16 +156,21 @@ for idx, sec in enumerate(sections):
     phrases_orphelines = False
 
     for l in lignes[index_debut_contenu:]:
-        if l.startswith("http") and ("facebook.com" in l or "fb.watch" in l or "fb.com" in l):
-            if not lien_fb:
-                lien_fb = l
+        if l.lower().startswith("http"):
+            if contenu_courant is None:
+                if not lien_fb:
+                    lien_fb = l
+            else:
+                if not contenu_courant["lien_contenu"]:
+                    contenu_courant["lien_contenu"] = l
         elif l.lower().endswith(EXTENSIONS_OK):
             if contenu_courant is not None:
                 contenus_artiste.append(contenu_courant)
             contenu_courant = {
                 "nom_fichier": l,
                 "fichier": os.path.join(DOSSIER_NOUVEAUX, l),
-                "phrases": []
+                "phrases": [],
+                "lien_contenu": "",
             }
         elif l.startswith("-"):
             texte_ph = l[1:].strip()
@@ -186,6 +211,13 @@ for idx, sec in enumerate(sections):
 
     videos_valides = 0
     for ct in contenus_artiste:
+        # 1. Toujours signaler si la vidéo n'existe pas sur le disque
+        if not os.path.isfile(ct["fichier"]):
+            alertes_absents.append((
+                nb_deja, nom,
+                f"[{nb_deja} contenu(s)] '{nom}' : fichier '{ct['nom_fichier']}' absent dans le dossier 'nouveaux'."
+            ))
+
         if not ct["phrases"]:
             alertes_sans_phrase.append((
                 nb_deja, nom,
@@ -193,19 +225,21 @@ for idx, sec in enumerate(sections):
             ))
             continue
 
-        deja_en_bd, a_nouvelles_phrases = verifier_deja_enregistre(cur, artiste_id_bd, ct["fichier"], ct["phrases"])
+        # 2. Signaler si la vidéo existe déjà dans la BD, sans bloquer
+        deja_en_bd, a_nouvelles_phrases, lien_ajoute = verifier_deja_enregistre(
+            cur, artiste_id_bd, ct["fichier"], ct["phrases"], ct["lien_contenu"]
+        )
 
-        if deja_en_bd and not a_nouvelles_phrases:
+        if deja_en_bd:
+            details = []
+            if a_nouvelles_phrases:
+                details.append("nouvelles phrases détectées")
+            if lien_ajoute:
+                details.append("lien_contenu ajouté en BD")
+            suffixe = f" ({', '.join(details)})" if details else ""
             alertes_deja_enregistres.append((
                 nb_deja, nom,
-                f"[{nb_deja} contenu(s) au total en BD] '{nom}' : '{ct['nom_fichier']}' déjà enregistré."
-            ))
-            continue
-
-        if not os.path.isfile(ct["fichier"]):
-            alertes_absents.append((
-                nb_deja, nom,
-                f"[{nb_deja} contenu(s)] '{nom}' : fichier '{ct['nom_fichier']}' absent dans le dossier 'nouveaux'."
+                f"[{nb_deja} contenu(s) au total en BD] '{nom}' : '{ct['nom_fichier']}' existe déjà en BD{suffixe}."
             ))
 
         entrees_finales.append({
@@ -213,7 +247,8 @@ for idx, sec in enumerate(sections):
             "ecriture": ecriture,
             "lien_fb": lien_fb,
             "fichier": ct["fichier"],
-            "phrases": ct["phrases"]
+            "lien_contenu": ct["lien_contenu"],
+            "phrases": ct["phrases"],
         })
         videos_valides += 1
 
@@ -223,6 +258,7 @@ for idx, sec in enumerate(sections):
         f"👤 [{nb_deja} contenu(s) en BD] {nom}{tag_ecriture} -> +{videos_valides} vidéo(s) prête(s) à ajouter"
     ))
 
+conn.commit()
 conn.close()
 
 bilans_artistes.sort(key=lambda x: (x[0], x[1].lower()))
@@ -240,6 +276,7 @@ for item in entrees_finales:
     lignes_py.append(f'        "ecriture": {json.dumps(item["ecriture"], ensure_ascii=False)},')
     lignes_py.append(f'        "lien_fb": {json.dumps(item["lien_fb"], ensure_ascii=False)},')
     lignes_py.append(f'        "fichier": r"{item["fichier"]}",')
+    lignes_py.append(f'        "lien_contenu": {json.dumps(item["lien_contenu"], ensure_ascii=False)},')
     lignes_py.append(f'        "phrases": {json.dumps(item["phrases"], ensure_ascii=False)}')
     lignes_py.append("    },")
 
@@ -261,5 +298,4 @@ afficher_categorie("⚠️ VIDÉOS IGNORÉES (SANS PHRASE '-')", alertes_sans_ph
 afficher_categorie("🚫 BLOCS IGNORÉS / INCOHÉRENCES (**)", alertes_incoherences)
 afficher_categorie("📁 FICHIERS ABSENTS SUR LE DISQUE", alertes_absents)
 
-#print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) . '{FICHIER_SORTIE}' pour '{PAGE_CODE}' !")
 print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) pour '{PAGE_CODE}' ")

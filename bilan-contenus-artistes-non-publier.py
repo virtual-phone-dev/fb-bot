@@ -3,14 +3,14 @@ import sqlite3
 from datetime import datetime
 
 DB_PATH = "bm.db"
-PAGE_CODE = "bmcg"
-FICHIER_SORTIE = "bilan_contenus_non_publier.txt"
+PAGE_CODE = "bmfr"
+FICHIER_SORTIE = "bilan-contenus-non-publier.txt"
 
 # Configuration du filtre :
 # 0 = uniquement les nouveaux (serieux = 1, ancien = 0)
 # 1 = uniquement les anciens fidèles (serieux = 1, ancien = 1)
 # 2 = tous (serieux = 1, anciens + nouveaux)
-FILTRE_ANCIEN = 2
+FILTRE_ANCIEN = 1
 
 aujourdhui = datetime.now().strftime("%d-%m-%Y")
 
