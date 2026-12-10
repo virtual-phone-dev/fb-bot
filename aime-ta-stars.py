@@ -5,7 +5,7 @@ import requests
 
 DB_PATH = "bm.db"
 VERSION = "v27.0"
-PAGE_CODE = "bmbj"           # Code de la page cible (ex: "bm", "hfr", "bmcg"...)
+PAGE_CODE = "bmcg"           # Code de la page cible (ex: "bm", "hfr", "bmcg"...)
 PAUSE_ENTRE_POSTS = 15     # Pause de sécurité entre deux posts Aime ta star
 
 

@@ -45,6 +45,7 @@ cur = conn.cursor()
 cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
 a_surnom = "surnom" in cols
 a_ecriture = "ecriture" in cols
+a_jamais = "jamais" in cols
 
 # Noms des pages Blue Music (ex: "Blue Music Congo") pour les repérer à part
 pages_rows = cur.execute("SELECT page_code, nom_page FROM pages").fetchall()
@@ -66,9 +67,6 @@ index_ecriture = {}
 index_nom = {}
 index_surnom = {}
 index_id = {}
-
-a_ecriture2 = "ecriture2" in cols
-a_ecriture3 = "ecriture3" in cols
 
 for a in artistes_rows:
     for col_e in ("ecriture", "ecriture2", "ecriture3"):
@@ -117,12 +115,19 @@ for ligne in lignes:
         non_trouves[ligne] = non_trouves.get(ligne, 0) + 1
         continue
 
+    # Ignore silencieusement tout artiste ayant jamais = 1
+    if a_jamais and all(r["jamais"] == 1 for r in trouves):
+        continue
+
     if len(trouves) > 1:
         details = ", ".join(f"{r['nom']} ({r['id']}, page={r['page_code']})" for r in trouves)
         incoherences.append(f"'{ligne}' correspond à {len(trouves)} fiches en BD : {details}")
 
     art = trouves[0]
     art_id = art["id"]
+
+    if a_jamais and art["jamais"] == 1:
+        continue
 
     # Nom affiché : priorité au champ ecriture s'il est rempli, sinon le texte du fichier
     ecriture_bd = art["ecriture"].strip() if (a_ecriture and art["ecriture"]) else ""

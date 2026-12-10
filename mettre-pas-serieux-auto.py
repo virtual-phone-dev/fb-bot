@@ -1,17 +1,16 @@
-
 import sqlite3
 
 DB_PATH = "bm.db"
 
 # ======================= CONFIG =======================
 page_code = "bmfr"      # page concernée
-ancien = 0            # 1 = anciens (serieux=1, ancien=1) | 0 = nouveaux (serieux=1, ancien=0)
-simulation = 0      # 1 = simulation (sans modifier la BD) | 0 = pas de simulation (modifie la BD)
+ancien = 2              # 1 = anciens (serieux=1, ancien=1) | 0 = nouveaux (serieux=1, ancien=0) | 2 = tous (anciens + nouveaux)
+simulation = 1          # 1 = simulation (sans modifier la BD) | 0 = pas de simulation (modifie la BD)
 limite_fideles = 50     # seuil pour l'affichage du compteur de fidèles
 # ======================================================
 
-if ancien not in (0, 1):
-    raise SystemExit("❌ 'ancien' doit valoir 1 (anciens) ou 0 (nouveaux).")
+if ancien not in (0, 1, 2):
+    raise SystemExit("❌ 'ancien' doit valoir 1 (anciens), 0 (nouveaux) ou 2 (tous).")
 if simulation not in (0, 1):
     raise SystemExit("❌ 'simulation' doit valoir 1 (simulation) ou 0 (pas de simulation).")
 
@@ -22,40 +21,50 @@ if not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (page_code,)).fetc
     conn.close()
     raise SystemExit(f"❌ La page '{page_code}' n'existe pas dans la table pages.")
 
-cibles = cur.execute("""
-    SELECT id, nom FROM artistes
-    WHERE page_code = ? AND serieux = 1 AND ancien = ?
-    ORDER BY rowid ASC
-""", (page_code, ancien)).fetchall()
+if ancien == 2:
+    filtre_ancien = ""
+    params = (page_code,)
+    etiquette = "nouveaux et anciens"
+    info_cible = "serieux=1, anciens + nouveaux"
+else:
+    filtre_ancien = "AND ancien = ?"
+    params = (page_code, ancien)
+    etiquette = "anciens (fidèles)" if ancien == 1 else "nouveaux"
+    info_cible = f"serieux=1, ancien={ancien}"
+
+cibles = cur.execute(f"""
+    SELECT id, nom, ancien FROM artistes
+    WHERE page_code = ? AND serieux = 1 {filtre_ancien}
+    ORDER BY ancien DESC, rowid ASC
+""", params).fetchall()
 
 nb_fideles_avant = cur.execute(
     "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 AND ancien = 1",
     (page_code,),
 ).fetchone()[0]
 
-etiquette = "anciens (fidèles)" if ancien == 1 else "nouveaux"
-
-print(f"{'🧪 SIMULATION - ' if simulation else ''}Page : {page_code} | Cible : {etiquette} (serieux=1, ancien={ancien})")
+print(f"{'🧪 SIMULATION - ' if simulation else ''}Page : {page_code} | Cible : {etiquette} ({info_cible})")
 print(f"👥 Fidèles actuels : {nb_fideles_avant}/{limite_fideles}\n")
 
 if not cibles:
     conn.close()
-    raise SystemExit(f"ℹ️ Aucun artiste avec serieux=1 et ancien={ancien} sur '{page_code}'.")
+    raise SystemExit(f"ℹ️ Aucun artiste ({info_cible}) sur '{page_code}'.")
 
 print(f"🔄 {len(cibles)} {etiquette} à passer en pas sérieux (serieux=0, ancien=0) :\n")
-for i, (art_id, nom) in enumerate(cibles, start=1):
-    print(f"   {i}. {nom} ({art_id})")
+for i, (art_id, nom, anc) in enumerate(cibles, start=1):
+    tag = f" [{'ancien' if anc == 1 else 'nouveau'}]" if ancien == 2 else ""
+    print(f"   {i}. {nom} ({art_id}){tag}")
 
 if not simulation:
-    cur.execute("""
+    cur.execute(f"""
         UPDATE artistes
         SET serieux = 0, ancien = 0
-        WHERE page_code = ? AND serieux = 1 AND ancien = ?
-    """, (page_code, ancien))
+        WHERE page_code = ? AND serieux = 1 {filtre_ancien}
+    """, params)
     conn.commit()
 
 if simulation:
-    nb_fideles_apres = 0 if ancien == 1 else nb_fideles_avant
+    nb_fideles_apres = 0 if ancien in (1, 2) else nb_fideles_avant
 else:
     nb_fideles_apres = cur.execute(
         "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 AND ancien = 1",

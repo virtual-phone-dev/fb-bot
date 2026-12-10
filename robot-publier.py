@@ -1,23 +1,49 @@
-
 import os
 import time
+import random
 import sqlite3
 import requests
 from datetime import datetime
 
-import importlib.util
-spec = importlib.util.spec_from_file_location("config_musique", "robot-publier-config-musique.py")
-config_musique = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(config_musique)
-ancien = config_musique.ancien
-
+# ======================= CONFIG MUSIQUE =======================
+# 0 = Nouveaux uniquement (ancien = 0, hors revenus), limités à 30 par jour
+# 1 = Anciens uniquement  (ancien = 1)
+# 2 = Tout le monde       (anciens, puis revenus, puis nouveaux limités à 30)
+# 3 = Revenus uniquement  (ancien = 0 et revenu = 1), sans limite
+ancien = 1
 
 DB_PATH = "bm.db"
 VERSION = "v27.0"
-PAUSE_ENTRE_POSTS = 15        # Secondes de pause entre chaque artiste
-VERIFIER_CRENEAU_06H_14H = False # Mets True pour bloquer en dehors de 06h00 - 14h00
-PAGE_A_PUBLIER = "bmfr"   # None = toutes les pages
-RAFALE_NOUVEAUX = 30    # nombre maximum de nouveaux publiés par jour
+VERIFIER_CRENEAU_06H_14H = False   # Mets True pour bloquer en dehors de 06h00 - 14h00
+PAGE_A_PUBLIER = "bmcg"            # None = toutes les pages
+RAFALE_NOUVEAUX = 30             # nombre maximum de nouveaux publiés par jour
+
+# Pause aléatoire entre chaque artiste (en secondes)
+PAUSE_ENTRE_POSTS_MIN = 7
+PAUSE_ENTRE_POSTS_MAX = 15
+
+# Règles pour les pages listées dans robot-publier-page-lente.txt
+FICHIER_PAGES_LENTES = "robot-publier-pages-lente.txt"
+nombre_posts_lente = 10            # nombre de posts avant pause longue (tu pourras mettre 5 ou 7)
+pause_lente_min = 5                # pause longue minimum (en minutes, ex: 10)
+pause_lente_max = 10               # pause longue maximum (en minutes, ex: 20)
+# ==============================================================
+
+
+def charger_pages_lentes(chemin):
+    if not os.path.isfile(chemin):
+        return set()
+    pages = set()
+    with open(chemin, "r", encoding="utf-8-sig") as f:
+        for ligne in f:
+            ligne = ligne.split("#", 1)[0].strip()
+            if not ligne:
+                continue
+            for morceau in ligne.split(","):
+                code = morceau.strip().lower()
+                if code:
+                    pages.add(code)
+    return pages
 
 
 def check_response(response, etape):
@@ -29,8 +55,9 @@ def check_response(response, etape):
         raise Exception(f"{etape} : {result}")
     return result
 
+
 def publier_video(session, page_id, token, video_path, description):
-    url = f"https://graph-video.facebook.com/{VERSION}/{page_id}/videos"   # CORRIGÉ
+    url = f"https://graph-video.facebook.com/{VERSION}/{page_id}/videos"
     file_size = os.path.getsize(video_path)
 
     # 1. START
@@ -80,8 +107,9 @@ def publier_video(session, page_id, token, video_path, description):
     check_response(finish_res, "FINISH VIDEO")
     return video_id
 
+
 def publier_photo(session, page_id, token, image_path, description):
-    url = f"https://graph.facebook.com/{VERSION}/{page_id}/photos"   # CORRIGÉ
+    url = f"https://graph.facebook.com/{VERSION}/{page_id}/photos"
     with open(image_path, "rb") as img:
         res = session.post(
             url,
@@ -92,6 +120,7 @@ def publier_photo(session, page_id, token, image_path, description):
     data = check_response(res, "PHOTO")
     return data.get("post_id") or data.get("id")
 
+
 def lancer_robot():
     maintenant = datetime.now()
     aujourdhui = maintenant.strftime("%d-%m-%Y")
@@ -100,18 +129,19 @@ def lancer_robot():
         print(f"⏸️ Hors créneau 06h00 - 14h00 (il est {maintenant.hour}h). Arrêt.")
         return
 
+    pages_lentes = charger_pages_lentes(FICHIER_PAGES_LENTES)
+
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
     session = requests.Session()
 
     try:
-        
         if PAGE_A_PUBLIER:
             pages = cur.execute("SELECT * FROM pages WHERE page_code = ?", (PAGE_A_PUBLIER,)).fetchall()
         else:
             pages = cur.execute("SELECT * FROM pages").fetchall()
-            
+
         if not pages:
             print("⚠️ Aucune page trouvée dans la table 'pages'.")
             return
@@ -120,15 +150,21 @@ def lancer_robot():
             page_code = page["page_code"]
             page_id = page["page_id"]
             token = page["access_token"]
-            print(f"\n================ PAGE : {page['nom_page']} ({page_code}) ================")
+            est_page_lente = page_code.lower() in pages_lentes
+
+            tag_lente = " 🐢 [PAGE LENTE]" if est_page_lente else ""
+            print(f"\n================ PAGE : {page['nom_page']} ({page_code}){tag_lente} ================")
+            if est_page_lente:
+                print(
+                    f"⚙️ Règles page lente : {nombre_posts_lente} posts max par salve, "
+                    f"puis pause de {pause_lente_min} à {pause_lente_max} min."
+                )
 
             # Sécurité anti-token invalide ou modèle
             if not token or token.startswith("COLLE_") or len(token) < 50:
                 print(f"⚠️ Token invalide ou manquant pour {page['nom_page']} — page ignorée.")
                 continue
-                
-                
-                
+
             if ancien == 0:
                 filtre_mode = "AND ancien = 0 AND COALESCE(revenu, 0) = 0"
             elif ancien == 1:
@@ -138,9 +174,8 @@ def lancer_robot():
             elif ancien == 3:
                 filtre_mode = "AND ancien = 0 AND revenu = 1"
             else:
-                print(f"❌ Valeur invalide dans robot-publier-config-musique.py : ancien = {ancien} (mets 0, 1, 2 ou 3).")
+                print(f"❌ Valeur invalide : ancien = {ancien} (mets 0, 1, 2 ou 3).")
                 return
-
 
             total = cur.execute(
                 f"SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 {filtre_mode}",
@@ -177,18 +212,17 @@ def lancer_robot():
                 print(f"{len(nouveaux_dispo)} nouveaux disponibles, limités à {reste} aujourd'hui (rafale de {RAFALE_NOUVEAUX}).")
 
             artistes = fideles_a_publier + revenus_a_publier + nouveaux_dispo[:reste]
-            
+
             total = fait + len(artistes)
             print(f"📊 Progression de départ (ancien={ancien}) : [{fait}/{total}]")
 
             if not artistes:
                 print(f"✅ Rien à publier sur cette page aujourd'hui ({aujourdhui}).")
                 continue
-         
-         
-         
 
-            for art in artistes:
+            publies_salve = 0
+
+            for idx, art in enumerate(artistes):
                 art_id = art["id"]
                 art_nom = art["nom"]
 
@@ -219,11 +253,19 @@ def lancer_robot():
                     print(f"⚠️ {art_nom} ({contenu['id']}) : aucune phrase trouvée.")
                     continue
 
+                # Pause longue avant d'attaquer la salve suivante sur une page lente
+                if est_page_lente and publies_salve >= nombre_posts_lente:
+                    attente_sec = random.randint(pause_lente_min * 60, pause_lente_max * 60)
+                    mins, secs = divmod(attente_sec, 60)
+                    print(f"\n☕ Salve de {publies_salve} posts terminée sur '{page_code}'. Pause longue de {mins}m {secs:02d}s...")
+                    time.sleep(attente_sec)
+                    publies_salve = 0
+
                 texte_final = phrase["texte"].replace("@", f"@{art_nom}")
                 print(f"\n🚀 [{fait + 1}/{total}] Publication pour {art_nom} ({contenu['id']} / {phrase['id']})...")
 
                 try:
-                    ext = os.path.splitext(fichier)[1].lower()   # CORRIGÉ
+                    ext = os.path.splitext(fichier)[1].lower()
                     if ext in [".mp4", ".mov", ".avi", ".mkv"]:
                         post_id = publier_video(session, page_id, token, fichier, texte_final)
                     else:
@@ -234,16 +276,20 @@ def lancer_robot():
                     cur.execute("UPDATE phrases SET nb_fois_utilisee = nb_fois_utilisee + 1 WHERE id = ?", (phrase["id"],))
                     conn.commit()
                     fait += 1
-                    
-                    #print(f"[{fait}/{total}] SUCCÈS ! {art_nom} publié (ID : {post_id})")
-                    print(f"[{fait}/{total}]") # deja publié
+                    publies_salve += 1
+
+                    print(f"[{fait}/{total}]")
                     print(f"✅ SUCCÈS ! Publié sur Facebook (ID : {post_id}) — marqué fait pour le {aujourdhui}")
-                    print(f"⏳ Pause de {PAUSE_ENTRE_POSTS}s avant le prochain artiste...")
-                    time.sleep(PAUSE_ENTRE_POSTS)
+
+                    # Si ce n'est pas le dernier artiste et qu'on ne va pas faire la pause longue juste après
+                    if idx < len(artistes) - 1 and not (est_page_lente and publies_salve >= nombre_posts_lente):
+                        pause_sec = random.randint(PAUSE_ENTRE_POSTS_MIN, PAUSE_ENTRE_POSTS_MAX)
+                        print(f"⏳ Pause aléatoire de {pause_sec}s avant le prochain artiste...")
+                        time.sleep(pause_sec)
 
                 except Exception as e:
                     print(f"❌ [{fait + 1}/{total}] Erreur lors de la publication de {art_nom} : {e}")
-                    
+
                     if "'code': 368" in str(e) or "1390008" in str(e):
                         print("🛑 Facebook a bloqué temporairement la page (spam). Arrêt du robot. Réessaie plus tard.")
                         raise SystemExit
@@ -252,6 +298,7 @@ def lancer_robot():
         session.close()
         conn.close()
         print("\n🏁 Cycle de publication terminé !")
+
 
 if __name__ == "__main__":
     lancer_robot()

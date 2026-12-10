@@ -9,7 +9,7 @@ cur = conn.cursor()
 manquants = cur.execute("""
     SELECT id, nom, surnom, lien_fb
     FROM artistes
-    WHERE page_code = 'bmfr'
+    WHERE page_code = 'bmcg'
       AND serieux = 1
       AND ancien = 1
       AND id NOT IN (SELECT DISTINCT artiste_id FROM photos_stars)

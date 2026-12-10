@@ -15,7 +15,7 @@ source_ancien = 0           # 0, 1, ou None (peu importe ancien)
 cible_serieux = 1           # statut appliqué après transfert sur page_cible (nouveau = 1, 0)
 cible_ancien = 0
 
-min_jours = 7               # limite stricte : minimum de jours depuis la dernière pub (ex: 7, 14, 30)
+min_jours = 8               # limite stricte : minimum de jours depuis la dernière pub (ex: 7, 14, 30)
 exiger_contenu = False      # True = uniquement ceux qui ont au moins 1 vidéo/photo | False = tous
 simulation = 0              # 1 = simulation (affiche sans modifier) | 0 = modifie vraiment la BD
 # ======================================================
