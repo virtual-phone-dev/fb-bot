@@ -131,3 +131,62 @@ chaque video a ses propres phrases a lui
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+donc lidee est que ce robot me facilite la tache pour gerer 200 pages , moi seul.
+
+je lui donne les rapports, met a coter, il regarde , les pages qui ont 1
+
+exemple
+
+bmfr = 1
+bmcg = 0
+bmbj = 1
+bmmg = 0
+bmao = 0
+
+la liste des pages sera dans chef-liste-pages.txt
+
+le truc , ca me cree des retard, apres avoir rempli les rapports dune page en fonction de ce que jai pris sur fb.
+pour chaque page, je dois taper nettoyer-rapport.py , ensuite si ya des ecritures a ajouter, je dois les mettres dans ajouter-ecriture.py
+
+ensuite , je dois taper mettre-pas-serieux-auto.py , ensuite je dois revenir taper  nettoyer-rapport.py car ya de nouvelles 
+personnes quon vient dajouter lecriture,
+
+ensuite je dois prendre les candidats de chaque rapports nettoyer et les mettre dans mettre-serieux.txt, ensuite lancer mettre-serieux.py
+
+ensuite je dois taper bilan-contenus-artistes-non-publier.py pour savoir les anciens fideles non publier et sils ont moins de contenus oui ou non. 
+
+apres je dois encore faire bilan-contenus-artistes-non-publier.py pour savopir les nouveaux que la page va publier.
+
+donc je veux que si je tape chef.py , il fais le truc et me genere juste le bilan des anciens non publier et genere aussi pour les nouveaux, pour chaque page, genere aussi les fichiers.
+
+jaimerais que les rapports dans bloc note windows soit independant , comme ci javais lancer la commande manuellement pour chaque page
+
+a 200 pages, ca va etre un calvaire mental, deja la , ca commence deja a etre chaud
+
+je veux que 
+
+
+chef.py doit etre tres flexible, de tel sorte que on pourra lajouter plusieurs fichiers .py , meme 500 fichiers, il genere tout et les statistiques, quon on ajoutera.
+
+
+et je suggere que ca va dans chef.txt , labas il met tout les details , plutot que de le mettre dans la console, sinon la console risque detre sale et moins attirant, comme une foret, et je peut meme pas modifier. car le fichier bloc note windows, je peut modifier facilement.
+
+si pour faire ca, tu as besoin que je t'envoi les contenu des differents fichiers, tu me dis et je te lenvoi, exemple
+
+nettoyer-rapport.py
+bilan-contenus-artistes-non-publier.py
+mettre-pas-serieux-auto.py
+

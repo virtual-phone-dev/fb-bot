@@ -3,18 +3,18 @@ import sqlite3
 from datetime import datetime
 
 DB_PATH = "bm.db"
-PAGE_CODE = "bmcg"
+PAGE_CODE = "bmfr"
 FICHIER_SORTIE = "bilan-contenus-non-publier.txt"
 
 # Configuration des filtres :
 # 0 = uniquement les nouveaux (serieux = 1, ancien = 0)
 # 1 = uniquement les anciens fidèles (serieux = 1, ancien = 1)
 # 2 = tous (serieux = 1, anciens + nouveaux)
-FILTRE_ANCIEN = 1
+FILTRE_ANCIEN = 0
 
 # 0 = artistes NON publiés aujourd'hui
 # 1 = artistes DÉJÀ publiés aujourd'hui
-deja_publier = 0
+deja_publier = 1
 
 if deja_publier not in (0, 1):
     raise SystemExit("❌ 'deja_publier' doit valoir 0 (non publiés) ou 1 (déjà publiés).")

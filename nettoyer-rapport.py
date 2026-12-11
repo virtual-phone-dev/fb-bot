@@ -163,9 +163,9 @@ for ligne in lignes:
 liste_triee = sorted(artistes_valides.values(), key=cle_tri)
 entete = f"{nom_rapport} , {len(liste_triee)} artiste{'s' if len(liste_triee) > 1 else ''}"
 
-#contenu_sortie = entete + "\n\n" + "\n".join(liste_triee) + "\n"
 
-contenu_sortie = entete + "\n\n" + "\n\n".join(liste_triee) + "\n"
+contenu_sortie = entete + "\n\n" + "\n".join(liste_triee) + "\n"
+#contenu_sortie = entete + "\n\n" + "\n\n".join(liste_triee) + "\n"
 with open(FICHIER_SORTIE, "w", encoding="utf-8") as f:
     f.write(contenu_sortie)
 

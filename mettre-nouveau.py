@@ -9,7 +9,7 @@ FICHIER_LISTE = "mettre-nouveau.txt"
 page_code = 0           # page cible (ex: "bmfr", ou 0 pour laisser chaque artiste sur sa page actuelle)
 serieux = 1
 ancien = 0
-simulation = 1          # 1 = simulation (affiche sans modifier) | 0 = modifie vraiment la BD
+simulation = 0        # 1 = simulation (affiche sans modifier) | 0 = modifie vraiment la BD
 # ======================================================
 
 if simulation not in (0, 1):

@@ -45,3 +45,80 @@ Le rythme spécial par lots (10 posts -> 7 min de pause) sur bmfrL'enregistremen
 
 
 
+-donc desormais cest apres 32 jours on va encore le publier, cest aussi une facon de punir les artistes pas serieux 
+
+
+
+C'est noté : on passe la règle de rappel mensuel à exactement 32 jours (>= 32) dans bm.db — ainsi, tout artiste non sérieux (serieux = 0, et non marqué problematique = 1 en janvier) est mis en quarantaine pendant plus d'un mois complet avant de recevoir son unique passage de rappel.
+
+Ce que ce délai de 32 jours instaure dans ton système
+
+• Un vrai mois complet d'absence : Contrairement à 30 jours qui peut parfois tomber sur le même quantième du mois suivant, 32 jours garantit qu'un artiste non sérieux saute bel et bien un mois entier de visibilité.
+• L'incitation naturelle à revenir : S'il veut retrouver sa place quotidienne (et son passage dans Aime ta star ❤️❤️❤️) avant ces 32 jours, il sait qu'il doit revenir liker, commenter ou mentionner Blue Music.
+
+
+
+
+
+
+
+
+-cest interessant, comme ca, ils vont aux oubliettes
+
+
+
+C'est la sélection naturelle de ton système : ceux qui ne soutiennent pas le mouvement passent automatiquement en arrière-plan pendant 32 jours complets, laissant toute la lumière, les mentions @ et les carrousels Aime ta star ❤️❤️❤️ aux vrais artistes fidèles qui font vivre tes pages.
+
+
+
+
+
+Oui, 32 jours sans aucune publication sur les réseaux, ça suffit largement pour qu'on les oublie — pendant que ceux qui jouent le jeu passent tous les jours et prennent toute la lumière.
+
+Et pour toi, ça nettoie complètement ton quota quotidien : tes pages ne dépensent plus leur énergie pour des artistes qui ne te soutiennent pas.
+
+
+
+
+
+
+
+
+
+
+-et meme le mois prochain ils ne sont pas prioritaire, si le robot m'a trouver plusieurs artistes nouveau tout frais.
+je publie ces artistes la. eux ils seront publier seulement sil nya plus de nouveaux tout frais.
+ce qui fait quil pourra meme faire 2 a 3 mois sans etre publier tant que le robot continue a me trouver des nouveaux, et cest bien fait pour eux, pour quil reste aux oubliettes.
+
+
+
+
+C'est une hiérarchie parfaite — et en plus, **`transferer-artistes-automatique.py`** fonctionne déjà exactement dans ce sens-là :
+
+1. **Les fidèles** passent tous les jours.
+2. **Les nouveaux tout frais** (`serieux=1, ancien=0`) prennent toutes les places disponibles jusqu'à 30.
+3. **Les pas sérieux (`>= 32` jours)** ne servent qu'à **boucher les trous** s'il reste des places sous les 30.
+
+Donc tant que tu as 30 nouveaux tout frais sur ta page, le script s'arrête tout seul et ne pioche **aucun** pas sérieux — ils peuvent rester 2 ou 3 mois aux oubliettes sans jamais te voler une seule publication !
+
+
+
+
+
+
+
+
+Cette hiérarchie de priorité est impitoyable et 100 % logique : les fidèles passent d'abord, les nouveaux tout frais prennent ensuite toutes les places disponibles, et les anciens non sérieux (serieux = 0, 32+ jours) ne servent plus que de roue de secours uniquement s'il manque des nouveaux — ce qui les laisse naturellement 2 à 3 mois aux oubliettes tant que ton vivier de nouveaux tourne !
+
+L'ordre de priorité exact dans bm.db (pour la future activation)
+
+
+Niveau de priorité	Catégorie d'artiste	Règle de passage
+1. Priorité absolue	Fidèles actifs (serieux = 1, ancien = 1)	Publiés tous les jours (vidéo + Aime ta star ❤️❤️❤️, plafond 50 fidèles/page).
+2. Priorité haute	Nouveaux tout frais (serieux = 1, ancien = 0)	Prennent en priorité toutes les places de test disponibles sur la page (tant que fidèles < 50).
+3. Roue de secours (Oubliettes)	Non sérieux (serieux = 0, problematique = 0, 32+ jours)	Publiés uniquement pour combler s'il n'y a plus assez de nouveaux tout frais (peuvent donc attendre 2 à 3 mois ou plus).
+4. Jamais	Hostiles / Contre nous (problematique = 1)	0 publication, même en roue de secours.
+
+
+
+

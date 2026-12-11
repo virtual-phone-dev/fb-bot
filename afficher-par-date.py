@@ -5,8 +5,8 @@ DB_PATH = "bm.db"
 FICHIER_SORTIE = "afficher-par-date.txt"
 
 # ======================= CONFIG =======================
-page_code = "bmbj"              # page à vérifier
-date_recherchee = "09-12-2026"  # date exacte dans la colonne 'mois' (format JJ-MM-AAAA)
+page_code = "bmfr"              # page à vérifier
+date_recherchee = "10-12-2026"  # date exacte dans la colonne 'mois' (format JJ-MM-AAAA)
 
 # FILTRE_ANCIEN :
 #   0 = nouveaux uniquement (ancien = 0)
