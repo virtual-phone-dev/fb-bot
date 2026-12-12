@@ -1,3 +1,4 @@
+import argparse
 import re
 import sqlite3
 import unicodedata
@@ -9,8 +10,24 @@ FICHIER_LISTE = "mettre-nouveau.txt"
 page_code = 0           # page cible (ex: "bmfr", ou 0 pour laisser chaque artiste sur sa page actuelle)
 serieux = 1
 ancien = 0
-simulation = 0        # 1 = simulation (affiche sans modifier) | 0 = modifie vraiment la BD
+simulation = 0          # 1 = simulation (affiche sans modifier) | 0 = modifie vraiment la BD
 # ======================================================
+
+parser = argparse.ArgumentParser(add_help=False)
+parser.add_argument("--liste")
+parser.add_argument("--page")
+parser.add_argument("--filtre-section")
+parser.add_argument("--simulation", type=int)
+args, _ = parser.parse_known_args()
+
+if args.liste:
+    FICHIER_LISTE = args.liste
+if args.page is not None:
+    page_code = args.page
+if args.simulation is not None:
+    simulation = args.simulation
+
+filtre_section = args.filtre_section.strip().lower() if args.filtre_section else None
 
 if simulation not in (0, 1):
     raise SystemExit("❌ 'simulation' doit valoir 1 (simulation) ou 0 (pas de simulation).")
@@ -18,6 +35,7 @@ if simulation not in (0, 1):
 page_cible = None if page_code in (0, None, "", "0") else str(page_code).strip()
 
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png", ".webp")
+MOTIF_SECTION_REVENU = re.compile(r"^revenu\s*\(\s*([a-z0-9_-]+)\s*\)\s*$", re.IGNORECASE)
 MOTIF_ID_SURNOM = re.compile(
     r"^(?:-\s*|\[\d+\s*contenu\(s\)\]\s*)?(.+?)\s*\(\s*(?:(?:ancien|nouveau)\s*\|\s*)?id\s*:\s*(.+?)\s*\|\s*surnom\s*:\s*(.*?)\s*\)\s*$",
     re.IGNORECASE,
@@ -64,7 +82,7 @@ def est_media_lien_ou_phrase(ligne):
 
 def ligne_ignoree(ligne):
     return (
-        ligne.startswith(("📊", "🔍", "📋"))
+        ligne.startswith(("#", "📊", "🔍", "📋"))
         or bool(MOTIF_LIGNE_RESUME.match(ligne))
         or bool(MOTIF_ENTETE_RAPPORT.match(ligne))
     )
@@ -73,9 +91,16 @@ def ligne_ignoree(ligne):
 def lire_entrees_simples(lignes):
     entrees = []
     dernier = None
+    section_courante = None
 
     for ligne in lignes:
         if ligne_ignoree(ligne):
+            continue
+
+        m_sec = MOTIF_SECTION_REVENU.match(ligne)
+        if m_sec:
+            section_courante = m_sec.group(1).strip().lower()
+            dernier = None
             continue
 
         m = MOTIF_ID_SURNOM.match(ligne)
@@ -86,11 +111,15 @@ def lire_entrees_simples(lignes):
                 "surnom": m.group(3).strip(),
                 "ecriture": "0",
                 "lien": "",
+                "section_page": section_courante,
             }
             entrees.append(dernier)
         elif ligne.lower().startswith("http"):
             if dernier is None:
-                entrees.append({"nom": "", "id": "", "surnom": "", "ecriture": "0", "lien": ligne})
+                entrees.append({
+                    "nom": "", "id": "", "surnom": "", "ecriture": "0",
+                    "lien": ligne, "section_page": section_courante,
+                })
             elif not dernier["lien"]:
                 dernier["lien"] = ligne
         elif est_media_lien_ou_phrase(ligne):
@@ -99,7 +128,10 @@ def lire_entrees_simples(lignes):
             for morceau in ligne.split(","):
                 nom_propre = re.sub(r"\s*--+\s*$", "", morceau).strip()
                 if nom_propre:
-                    dernier = {"nom": nom_propre, "id": "", "surnom": "", "ecriture": "0", "lien": ""}
+                    dernier = {
+                        "nom": nom_propre, "id": "", "surnom": "", "ecriture": "0",
+                        "lien": "", "section_page": section_courante,
+                    }
                     entrees.append(dernier)
 
     return entrees
@@ -168,11 +200,14 @@ def lire_entrees(texte_brut):
                     break
 
             if not oubli_etoiles:
-                entrees.append({"nom": nom, "id": "", "surnom": "", "ecriture": ecriture, "lien": lien_fb})
+                entrees.append({
+                    "nom": nom, "id": "", "surnom": "", "ecriture": ecriture,
+                    "lien": lien_fb, "section_page": None,
+                })
 
         return entrees, incoherences
 
-    # Mode bilan / simple / rapport (sans '**')
+    # Mode bilan / revenu (page) / simple / rapport (sans '**')
     return lire_entrees_simples(lignes_utiles), incoherences
 
 
@@ -196,6 +231,12 @@ except FileNotFoundError:
 
 entrees, incoherences = lire_entrees(texte_brut)
 
+if filtre_section:
+    entrees = [e for e in entrees if (e.get("section_page") or "") == filtre_section]
+    if not entrees:
+        print(f"ℹ️ Aucun revenu dans '{FICHIER_LISTE}' pour '{filtre_section}'.")
+        raise SystemExit(0)
+
 conn = sqlite3.connect(DB_PATH)
 conn.row_factory = sqlite3.Row
 cur = conn.cursor()
@@ -205,9 +246,16 @@ a_surnom = "surnom" in cols
 a_ecriture = "ecriture" in cols
 a_lien_fb = "lien_fb" in cols
 
-if page_cible is not None and not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (page_cible,)).fetchone():
+pages_existantes = {r[0] for r in cur.execute("SELECT page_code FROM pages").fetchall()}
+if page_cible is not None and page_cible not in pages_existantes:
     conn.close()
     raise SystemExit(f"❌ La page '{page_cible}' n'existe pas dans la table pages.")
+
+for e in entrees:
+    sp = e.get("section_page")
+    if sp and sp not in pages_existantes:
+        conn.close()
+        raise SystemExit(f"❌ La page '{sp}' (trouvée dans revenu ({sp})) n'existe pas dans la table pages.")
 
 liens_bd = {}
 index_noms_bd = {}
@@ -276,6 +324,13 @@ for e in entrees:
         introuvables.append(nom)
         continue
 
+    cible_attendue = e.get("section_page") or page_cible
+
+    if len(rows) > 1 and cible_attendue:
+        sur_page = [r for r in rows if r["page_code"] == cible_attendue]
+        if len(sur_page) == 1:
+            rows = sur_page
+
     if len(rows) > 1:
         liste = ", ".join(f"{r['nom']} ({r['id']}) [{r['page_code']}]" for r in rows)
         incoherences.append(f"'{nom}' correspond à {len(rows)} artistes en BD : {liste}. Rien modifié.")
@@ -301,10 +356,7 @@ for e in entrees:
             )
             continue
 
-    if art["ancien"] == 1:
-        incoherences.append(f"'{art['nom']}' ({art_id}) était fidèle (ancien=1) -> passé à nouveau (ancien=0).")
-
-    cible_page = page_cible if page_cible is not None else art["page_code"]
+    cible_page = cible_attendue if cible_attendue is not None else art["page_code"]
     change_page = (art["page_code"] != cible_page)
     change_statut = (art["serieux"] != serieux or art["ancien"] != ancien)
 
@@ -325,9 +377,10 @@ for e in entrees:
         if a_ecriture and e["ecriture"] != "0" and (not art["ecriture"] or art["ecriture"] == "0"):
             cur.execute("UPDATE artistes SET ecriture = ? WHERE id = ?", (e["ecriture"], art_id))
 
+    note_ancien = " (était ancien=1 -> remis nouveau)" if art["ancien"] == 1 else ""
     if change_page:
         deplaces.append(f"{art['nom']} ({art_id}) : {art['page_code']} -> {cible_page} (serieux=1, ancien=0)")
-    modifies.append(f"{art['nom']} ({art_id}) [{cible_page}]")
+    modifies.append(f"{art['nom']} ({art_id}) [{cible_page}]{note_ancien}")
 
 if not simulation:
     conn.commit()
@@ -373,4 +426,4 @@ if incoherences:
 
 if page_cible is not None:
     note = " (avant application, simulation)" if simulation else ""
-    print(f"\n👥 Nouveaux sur '{page_cible}' : {nb_nouveaux}{note}")
+    # print(f"\n👥 Nouveaux sur '{page_cible}' : {nb_nouveaux}{note}")

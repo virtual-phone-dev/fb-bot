@@ -1,3 +1,5 @@
+import argparse
+import json
 import os
 import re
 import sqlite3
@@ -13,8 +15,22 @@ FICHIER_SORTIE = "nettoyer-rapport.txt"
 OUVRIR_BLOC_NOTES = True
 # ======================================================
 
-if len(sys.argv) > 1:
-    FICHIER_ENTREE = sys.argv[1]
+parser = argparse.ArgumentParser(add_help=False)
+parser.add_argument("fichier_pos", nargs="?")
+parser.add_argument("--entree")
+parser.add_argument("--sortie")
+parser.add_argument("--no-open", action="store_true")
+parser.add_argument("--non-trouves-out")
+args, _ = parser.parse_known_args()
+
+if args.entree:
+    FICHIER_ENTREE = args.entree
+elif args.fichier_pos:
+    FICHIER_ENTREE = args.fichier_pos
+if args.sortie:
+    FICHIER_SORTIE = args.sortie
+if args.no_open:
+    OUVRIR_BLOC_NOTES = False
 
 
 def normaliser(texte):
@@ -47,7 +63,6 @@ a_surnom = "surnom" in cols
 a_ecriture = "ecriture" in cols
 a_jamais = "jamais" in cols
 
-# Noms des pages Blue Music (ex: "Blue Music Congo") pour les repérer à part
 pages_rows = cur.execute("SELECT page_code, nom_page FROM pages").fetchall()
 index_pages = {}
 codes_pages = set()
@@ -56,12 +71,10 @@ for p in pages_rows:
     if p["nom_page"]:
         index_pages[normaliser(p["nom_page"])] = p["nom_page"]
 
-# Devine la page attendue depuis le nom du fichier (ex: "rapport bmbj.txt" -> "bmbj")
 nom_rapport = os.path.splitext(os.path.basename(FICHIER_ENTREE))[0]
 mots_fichier = [m.lower() for m in re.split(r"[\s_\-]+", nom_rapport) if m]
 page_attendue = next((m for m in mots_fichier if m in codes_pages), None)
 
-# Indexation des artistes depuis la BD
 artistes_rows = cur.execute("SELECT * FROM artistes").fetchall()
 index_ecriture = {}
 index_nom = {}
@@ -81,23 +94,21 @@ for a in artistes_rows:
 
 conn.close()
 
-artistes_valides = {}       # art_id -> nom à afficher dans le rapport
-pages_ignorees = {}         # nom_page -> nb occurrences
-non_trouves = {}            # texte -> nb occurrences
+artistes_valides = {}
+pages_ignorees = {}
+non_trouves = {}
 incoherences = []
-exclus_revenus = []         # artistes avec serieux=0 qui ont liké
-occurrences_noms = {}       # texte normalisé -> liste des variantes rencontrées
+exclus_revenus = []
+occurrences_noms = {}
 
 for ligne in lignes:
     cle = normaliser(ligne)
 
-    # 1. Est-ce un nom de ta propre page (ex: Blue Music Congo) ?
     if cle in index_pages:
         nom_p = index_pages[cle]
         pages_ignorees[nom_p] = pages_ignorees.get(nom_p, 0) + 1
         continue
 
-    # 2. Recherche prioritaire dans ecriture, puis nom / surnom / id
     trouves = []
     par = None
     if cle in index_ecriture:
@@ -115,7 +126,6 @@ for ligne in lignes:
         non_trouves[ligne] = non_trouves.get(ligne, 0) + 1
         continue
 
-    # Ignore silencieusement tout artiste ayant jamais = 1
     if a_jamais and all(r["jamais"] == 1 for r in trouves):
         continue
 
@@ -129,7 +139,6 @@ for ligne in lignes:
     if a_jamais and art["jamais"] == 1:
         continue
 
-    # Nom affiché : priorité au champ ecriture s'il est rempli, sinon le texte du fichier
     ecriture_bd = art["ecriture"].strip() if (a_ecriture and art["ecriture"]) else ""
     nom_affiche = ecriture_bd if (ecriture_bd and ecriture_bd != "0") else ligne
 
@@ -141,7 +150,6 @@ for ligne in lignes:
     else:
         artistes_valides[art_id] = nom_affiche
 
-        # Vérifications d'incohérences utiles
         if par != "ecriture" and ecriture_bd and ecriture_bd != "0":
             incoherences.append(
                 f"'{ligne}' trouvé via '{par}', mais son champ ecriture en BD est '{ecriture_bd}'."
@@ -163,11 +171,14 @@ for ligne in lignes:
 liste_triee = sorted(artistes_valides.values(), key=cle_tri)
 entete = f"{nom_rapport} , {len(liste_triee)} artiste{'s' if len(liste_triee) > 1 else ''}"
 
-
 contenu_sortie = entete + "\n\n" + "\n".join(liste_triee) + "\n"
 #contenu_sortie = entete + "\n\n" + "\n\n".join(liste_triee) + "\n"
 with open(FICHIER_SORTIE, "w", encoding="utf-8") as f:
     f.write(contenu_sortie)
+
+if args.non_trouves_out:
+    with open(args.non_trouves_out, "w", encoding="utf-8") as f:
+        json.dump(non_trouves, f, ensure_ascii=False)
 
 # ============================ RAPPORT CONSOLE ============================
 print(f"✅ {entete}")
@@ -187,7 +198,6 @@ if non_trouves:
     print()
 
 if incoherences:
-    # Déduplique les messages d'incohérences identiques
     uniques = list(dict.fromkeys(incoherences))
     print(f"⚠️ INCOHÉRENCES ({len(uniques)}) :")
     for inc in uniques:

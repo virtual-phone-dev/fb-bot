@@ -1,3 +1,4 @@
+import argparse
 import re
 import sqlite3
 import unicodedata
@@ -10,6 +11,22 @@ page_code = "bmcg"     # page où sont créés les artistes absents de la base (
 serieux = 1
 ancien = 1
 # ======================================================
+
+parser = argparse.ArgumentParser(add_help=False)
+parser.add_argument("--liste")
+parser.add_argument("--page")
+parser.add_argument("--serieux", type=int)
+parser.add_argument("--ancien", type=int)
+args, _ = parser.parse_known_args()
+
+if args.liste:
+    FICHIER_LISTE = args.liste
+if args.page:
+    page_code = args.page
+if args.serieux is not None:
+    serieux = args.serieux
+if args.ancien is not None:
+    ancien = args.ancien
 
 
 MOTIF_ID_SURNOM = re.compile(
@@ -66,7 +83,6 @@ def lire_entrees(texte_brut):
     entrees = []
     lignes_non_vides = [l.strip() for l in texte_brut.splitlines() if l.strip()]
 
-    # Mode blocs '**' (format liste.txt avec ecriture / .mp4 / -phrases)
     if "**" in lignes_non_vides:
         sections = re.split(r"(?m)^\s*\*\*\s*$", texte_brut)
         for sec in sections:
@@ -105,7 +121,6 @@ def lire_entrees(texte_brut):
                 })
         return entrees
 
-    # Mode simple / bilan / rapport (sans '**')
     return lire_entrees_simples([l for l in lignes_non_vides if not ligne_ignoree(l)])
 
 

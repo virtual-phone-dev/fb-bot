@@ -1,3 +1,4 @@
+import argparse
 import re
 import sqlite3
 import unicodedata
@@ -8,6 +9,16 @@ FICHIER_LISTE = "ajouter-ecriture.txt"
 # ======================= CONFIG =======================
 simulation = 0    # 1 = simulation (affiche sans modifier la BD) | 0 = modifie vraiment la BD
 # ======================================================
+
+parser = argparse.ArgumentParser(add_help=False)
+parser.add_argument("--liste")
+parser.add_argument("--simulation", type=int)
+args, _ = parser.parse_known_args()
+
+if args.liste:
+    FICHIER_LISTE = args.liste
+if args.simulation is not None:
+    simulation = args.simulation
 
 if simulation not in (0, 1):
     raise SystemExit("❌ 'simulation' doit valoir 1 (simulation) ou 0 (pas de simulation).")
@@ -62,7 +73,7 @@ artistes_rows = cur.execute("SELECT * FROM artistes").fetchall()
 
 index_exact = {}
 index_sans_acc = {}
-ecritures_existantes = {}  # normaliser(ec) -> set(art_id)
+ecritures_existantes = {}
 par_id = {}
 
 for a in artistes_rows:
@@ -94,13 +105,13 @@ incoherences = []
 print(f"{'🧪 SIMULATION - ' if simulation else ''}Mise à jour (ecriture / ecriture2 / ecriture3) depuis {FICHIER_LISTE}\n")
 
 for ligne in lignes:
-    # Ignore les titres/en-têtes du rapport
+    if ligne.startswith("#"):
+        continue
     if ligne.startswith(("❌", "⚠️", "📊", "🔍", "📋", "🏷️", "✅", "📄")) and "=" not in ligne:
         continue
 
     ligne_propre = re.sub(r"^\s*-\s+", "", ligne).strip()
 
-    # Pas de '=' -> c'est un fan, on ignore
     if "=" not in ligne_propre:
         fans_ignores += 1
         continue
@@ -117,7 +128,6 @@ for ligne in lignes:
         incoherences.append(f"Impossible de lire la ligne : '{ligne}'")
         continue
 
-    # Recherche de l'artiste en BD
     cle = normaliser(cible_bd)
     slug = re.sub(r"\s+", "-", cle)
     ids_trouves = set(index_exact.get(cle, set())) | set(index_exact.get(slug, set()))
@@ -141,7 +151,6 @@ for ligne in lignes:
     art_id = next(iter(ids_trouves))
     art = par_id[art_id]
 
-    # Vérifie si une des écritures appartient déjà à un AUTRE artiste
     conflit = False
     for ec in nouvelles_ecritures:
         autres = ecritures_existantes.get(normaliser(ec), set()) - {art_id}
@@ -152,7 +161,6 @@ for ligne in lignes:
     if conflit:
         continue
 
-    # Remplit les cases libres parmi ecriture, ecriture2, ecriture3
     valeurs = [(art.get(col_e) or "0").strip() or "0" for col_e in COLS_ECRITURE]
     deja_norm = {normaliser(v) for v in valeurs if v != "0"}
     changements = []
@@ -193,7 +201,6 @@ if not simulation:
     conn.commit()
 conn.close()
 
-# ============================ BILAN ============================
 print("\n" + "=" * 55)
 print(f"🎉 {modifies} artiste(s) {'qui seraient mis à jour' if simulation else 'mis à jour'}.")
 print(f"🙅 {fans_ignores} fan(s) ignoré(s) (lignes sans '=').")

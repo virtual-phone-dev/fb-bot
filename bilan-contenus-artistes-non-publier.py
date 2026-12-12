@@ -1,3 +1,4 @@
+import argparse
 import os
 import sqlite3
 from datetime import datetime
@@ -6,7 +7,7 @@ DB_PATH = "bm.db"
 PAGE_CODE = "bmfr"
 FICHIER_SORTIE = "bilan-contenus-non-publier.txt"
 
-# Configuration des filtres :
+# Configuration du filtre :
 # 0 = uniquement les nouveaux (serieux = 1, ancien = 0)
 # 1 = uniquement les anciens fidèles (serieux = 1, ancien = 1)
 # 2 = tous (serieux = 1, anciens + nouveaux)
@@ -15,6 +16,27 @@ FILTRE_ANCIEN = 0
 # 0 = artistes NON publiés aujourd'hui
 # 1 = artistes DÉJÀ publiés aujourd'hui
 deja_publier = 1
+
+OUVRIR_FICHIER = True
+
+parser = argparse.ArgumentParser(add_help=False)
+parser.add_argument("--page")
+parser.add_argument("--sortie")
+parser.add_argument("--ancien", type=int)
+parser.add_argument("--deja-publier", type=int)
+parser.add_argument("--no-open", action="store_true")
+args, _ = parser.parse_known_args()
+
+if args.page:
+    PAGE_CODE = args.page
+if args.sortie:
+    FICHIER_SORTIE = args.sortie
+if args.ancien is not None:
+    FILTRE_ANCIEN = args.ancien
+if args.deja_publier is not None:
+    deja_publier = args.deja_publier
+if args.no_open:
+    OUVRIR_FICHIER = False
 
 if deja_publier not in (0, 1):
     raise SystemExit("❌ 'deja_publier' doit valoir 0 (non publiés) ou 1 (déjà publiés).")
@@ -79,4 +101,5 @@ with open(FICHIER_SORTIE, "w", encoding="utf-8") as f:
 
 conn.close()
 print(f"✅ Bilan enregistré dans '{FICHIER_SORTIE}' ({nb_total} artiste(s) {label_console}) !")
-os.startfile(FICHIER_SORTIE)
+if OUVRIR_FICHIER and hasattr(os, "startfile"):
+    os.startfile(FICHIER_SORTIE)

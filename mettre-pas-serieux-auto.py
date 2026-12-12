@@ -1,3 +1,4 @@
+import argparse
 import sqlite3
 
 DB_PATH = "bm.db"
@@ -8,6 +9,19 @@ ancien = 2              # 1 = anciens (serieux=1, ancien=1) | 0 = nouveaux (seri
 simulation = 0          # 1 = simulation (sans modifier la BD) | 0 = pas de simulation (modifie la BD)
 limite_fideles = 50     # seuil pour l'affichage du compteur de fidèles
 # ======================================================
+
+parser = argparse.ArgumentParser(add_help=False)
+parser.add_argument("--page")
+parser.add_argument("--ancien", type=int)
+parser.add_argument("--simulation", type=int)
+args, _ = parser.parse_known_args()
+
+if args.page:
+    page_code = args.page
+if args.ancien is not None:
+    ancien = args.ancien
+if args.simulation is not None:
+    simulation = args.simulation
 
 if ancien not in (0, 1, 2):
     raise SystemExit("❌ 'ancien' doit valoir 1 (anciens), 0 (nouveaux) ou 2 (tous).")
@@ -47,8 +61,9 @@ print(f"{'🧪 SIMULATION - ' if simulation else ''}Page : {page_code} | Cible :
 print(f"👥 Fidèles actuels : {nb_fideles_avant}/{limite_fideles}\n")
 
 if not cibles:
+    print(f"ℹ️ Aucun artiste ({info_cible}) sur '{page_code}'.")
     conn.close()
-    raise SystemExit(f"ℹ️ Aucun artiste ({info_cible}) sur '{page_code}'.")
+    raise SystemExit(0)
 
 print(f"🔄 {len(cibles)} {etiquette} à passer en pas sérieux (serieux=0, ancien=0) :\n")
 for i, (art_id, nom, anc) in enumerate(cibles, start=1):

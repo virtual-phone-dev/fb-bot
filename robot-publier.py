@@ -16,13 +16,13 @@ DB_PATH = "bm.db"
 VERSION = "v27.0"
 VERIFIER_CRENEAU_06H_14H = False   # Mets True pour bloquer en dehors de 06h00 - 14h00
 PAGE_A_PUBLIER = "bmfr"            # None = toutes les pages
-RAFALE_NOUVEAUX = 30             # nombre maximum de nouveaux publiés par jour
+RAFALE_NOUVEAUX = 30               # nombre maximum de nouveaux publiés par jour
 
 # Pause aléatoire entre chaque artiste (en secondes)
 PAUSE_ENTRE_POSTS_MIN = 7
 PAUSE_ENTRE_POSTS_MAX = 15
 
-# Règles pour les pages listées dans robot-publier-page-lente.txt
+# Règles pour les pages listées dans robot-publier-pages-lente.txt
 FICHIER_PAGES_LENTES = "robot-publier-pages-lente.txt"
 nombre_posts_lente = 10            # nombre de posts avant pause longue (tu pourras mettre 5 ou 7)
 pause_lente_min = 5                # pause longue minimum (en minutes, ex: 10)
@@ -121,6 +121,57 @@ def publier_photo(session, page_id, token, image_path, description):
     return data.get("post_id") or data.get("id")
 
 
+def choisir_contenu_et_phrase(cur, art_id, dernier_contenu_id):
+    contenus = cur.execute("""
+        SELECT * FROM contenus
+        WHERE artiste_id = ?
+    """, (art_id,)).fetchall()
+
+    if not contenus:
+        return None, None, ("aucun_contenu", None)
+
+    valides = []
+    fichier_manquant = None
+    sans_phrase_id = None
+
+    for ct in contenus:
+        if not os.path.isfile(ct["fichier"]):
+            fichier_manquant = ct["fichier"]
+            continue
+        phrases = cur.execute("""
+            SELECT * FROM phrases
+            WHERE id LIKE ?
+            ORDER BY nb_fois_utilisee ASC
+        """, (f"{ct['id']}-ph%",)).fetchall()
+        if not phrases:
+            sans_phrase_id = ct["id"]
+            continue
+        valides.append((ct, phrases))
+
+    if not valides:
+        if fichier_manquant:
+            return None, None, ("fichier_introuvable", fichier_manquant)
+        return None, None, ("aucune_phrase", sans_phrase_id)
+
+    # Ne reprend JAMAIS la même vidéo que la dernière fois s'il y en a au moins une autre
+    if dernier_contenu_id and len(valides) > 1:
+        autres = [x for x in valides if x[0]["id"] != dernier_contenu_id]
+        if autres:
+            valides = autres
+
+    # Prend aléatoirement une des vidéos les moins publiées
+    min_pub = min(x[0]["nb_fois_publie"] for x in valides)
+    candidats_ct = [x for x in valides if x[0]["nb_fois_publie"] == min_pub]
+    ct_choisi, phrases_ct = random.choice(candidats_ct)
+
+    # Prend aléatoirement une des phrases les moins utilisées de cette vidéo
+    min_ph = min(p["nb_fois_utilisee"] for p in phrases_ct)
+    candidats_ph = [p for p in phrases_ct if p["nb_fois_utilisee"] == min_ph]
+    ph_choisie = random.choice(candidats_ph)
+
+    return ct_choisi, ph_choisie, None
+
+
 def lancer_robot():
     maintenant = datetime.now()
     aujourdhui = maintenant.strftime("%d-%m-%Y")
@@ -134,6 +185,13 @@ def lancer_robot():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
+
+    # Ajoute la colonne dernier_contenu_id si elle n'existe pas encore
+    cols_artistes = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+    if "dernier_contenu_id" not in cols_artistes:
+        cur.execute("ALTER TABLE artistes ADD COLUMN dernier_contenu_id TEXT DEFAULT ''")
+        conn.commit()
+
     session = requests.Session()
 
     try:
@@ -160,7 +218,6 @@ def lancer_robot():
                     f"puis pause de {pause_lente_min} à {pause_lente_max} min."
                 )
 
-            # Sécurité anti-token invalide ou modèle
             if not token or token.startswith("COLLE_") or len(token) < 50:
                 print(f"⚠️ Token invalide ou manquant pour {page['nom_page']} — page ignorée.")
                 continue
@@ -187,7 +244,6 @@ def lancer_robot():
                 (page_code, aujourdhui)
             ).fetchone()[0]
 
-            # 1) La requête qui crée "artistes" vient EN PREMIER
             artistes = cur.execute(f"""
                 SELECT * FROM artistes
                 WHERE page_code = ?
@@ -197,7 +253,6 @@ def lancer_robot():
                 ORDER BY ancien DESC, rowid ASC
             """, (page_code, aujourdhui)).fetchall()
 
-            # 2) Fidèles : tous. Revenus : tous. Nouveaux : limités à RAFALE_NOUVEAUX par jour.
             fideles_a_publier = [a for a in artistes if a["ancien"] == 1]
             revenus_a_publier = [a for a in artistes if a["ancien"] != 1 and a["revenu"] == 1]
             nouveaux_dispo = [a for a in artistes if a["ancien"] != 1 and not a["revenu"]]
@@ -225,33 +280,20 @@ def lancer_robot():
             for idx, art in enumerate(artistes):
                 art_id = art["id"]
                 art_nom = art["nom"]
+                dernier_ct = art["dernier_contenu_id"] or ""
 
-                # 1. Contenu le moins publié
-                contenu = cur.execute("""
-                    SELECT * FROM contenus
-                    WHERE artiste_id = ?
-                    ORDER BY nb_fois_publie ASC, rowid ASC LIMIT 1
-                """, (art_id,)).fetchone()
-
-                if not contenu:
-                    print(f"⚠️ {art_nom} ({art_id}) : aucun contenu trouvé.")
+                contenu, phrase, err = choisir_contenu_et_phrase(cur, art_id, dernier_ct)
+                if err:
+                    type_err, info = err
+                    if type_err == "aucun_contenu":
+                        print(f"⚠️ {art_nom} ({art_id}) : aucun contenu trouvé.")
+                    elif type_err == "fichier_introuvable":
+                        print(f"❌ Fichier introuvable : {info}")
+                    else:
+                        print(f"⚠️ {art_nom} ({info}) : aucune phrase trouvée.")
                     continue
 
                 fichier = contenu["fichier"]
-                if not os.path.isfile(fichier):
-                    print(f"❌ Fichier introuvable : {fichier}")
-                    continue
-
-                # 2. Phrase correspondante
-                phrase = cur.execute("""
-                    SELECT * FROM phrases
-                    WHERE id LIKE ?
-                    ORDER BY nb_fois_utilisee ASC, rowid ASC LIMIT 1
-                """, (f"{contenu['id']}-ph%",)).fetchone()
-
-                if not phrase:
-                    print(f"⚠️ {art_nom} ({contenu['id']}) : aucune phrase trouvée.")
-                    continue
 
                 # Pause longue avant d'attaquer la salve suivante sur une page lente
                 if est_page_lente and publies_salve >= nombre_posts_lente:
@@ -271,7 +313,10 @@ def lancer_robot():
                     else:
                         post_id = publier_photo(session, page_id, token, fichier, texte_final)
 
-                    cur.execute("UPDATE artistes SET mois = ?, revenu = 0 WHERE id = ?", (aujourdhui, art_id))
+                    cur.execute(
+                        "UPDATE artistes SET mois = ?, revenu = 0, dernier_contenu_id = ? WHERE id = ?",
+                        (aujourdhui, contenu["id"], art_id),
+                    )
                     cur.execute("UPDATE contenus SET nb_fois_publie = nb_fois_publie + 1 WHERE id = ?", (contenu["id"],))
                     cur.execute("UPDATE phrases SET nb_fois_utilisee = nb_fois_utilisee + 1 WHERE id = ?", (phrase["id"],))
                     conn.commit()
@@ -281,7 +326,6 @@ def lancer_robot():
                     print(f"[{fait}/{total}]")
                     print(f"✅ SUCCÈS ! Publié sur Facebook (ID : {post_id}) — marqué fait pour le {aujourdhui}")
 
-                    # Si ce n'est pas le dernier artiste et qu'on ne va pas faire la pause longue juste après
                     if idx < len(artistes) - 1 and not (est_page_lente and publies_salve >= nombre_posts_lente):
                         pause_sec = random.randint(PAUSE_ENTRE_POSTS_MIN, PAUSE_ENTRE_POSTS_MAX)
                         print(f"⏳ Pause aléatoire de {pause_sec}s avant le prochain artiste...")
