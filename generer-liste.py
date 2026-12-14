@@ -9,7 +9,17 @@ FICHIER_NOTES = "liste.txt"
 FICHIER_SORTIE = "liste_artistes.py"
 PAGE_CODE = "bmfr"
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png")
+MODELES_A_IGNORER = {"1.mp4", "2.mp4", "3.mp4"}
 
+
+def get_table_phrases_page(cur, page_code):
+    cols_pages = [c[1] for c in cur.execute("PRAGMA table_info(pages)").fetchall()]
+    if "table_phrases" not in cols_pages:
+        return "phrases"
+    row = cur.execute("SELECT table_phrases FROM pages WHERE page_code = ?", (page_code,)).fetchone()
+    if row and row[0] and row[0].strip():
+        return row[0].strip()
+    return "phrases"
 
 
 def get_infos_artiste_bd(cur, nom):
@@ -28,7 +38,7 @@ def get_infos_artiste_bd(cur, nom):
     return None, 0
 
 
-def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases, lien_contenu):
+def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases, lien_contenu, table_phrases):
     if artiste_id_bd:
         ct = cur.execute("""
             SELECT id, COALESCE(lien_contenu, '') FROM contenus
@@ -50,12 +60,17 @@ def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases, lien_c
         lien_ajoute = True
 
     phrases_bd = {
-        r[0].strip() for r in cur.execute("""
-            SELECT texte FROM phrases WHERE id LIKE ?
+        r[0].strip() for r in cur.execute(f"""
+            SELECT texte FROM "{table_phrases}" WHERE id LIKE ?
         """, (f"{contenu_id}-ph%",)).fetchall()
     }
     nouvelles_ph = [p for p in phrases if p.strip() not in phrases_bd]
     return True, (len(nouvelles_ph) > 0), lien_ajoute
+
+
+def est_lien_contenu(url):
+    u = url.lower()
+    return any(x in u for x in ("/reel/", "/videos/", "/watch", "/photo", "/share/", "/posts/", "permalink.php", "story.php"))
 
 
 def est_ligne_media_ou_lien_ou_phrase(ligne):
@@ -71,6 +86,13 @@ def est_ligne_media_ou_lien_ou_phrase(ligne):
 
 with open(FICHIER_NOTES, "r", encoding="utf-8-sig") as f:
     texte_brut = f.read()
+
+# Ignore les lignes modèles (1.mp4, 2.mp4, 3.mp4...)
+ignores_set = {m.lower() for m in MODELES_A_IGNORER}
+texte_brut = "\n".join(
+    l for l in texte_brut.splitlines()
+    if l.strip().lower() not in ignores_set
+)
 
 # Ignore les résumés en haut du fichier (📊, 🔍, 📋, - Artistes avec...)
 texte_brut = re.sub(r"(?m)^[ \t]*(?:📊|🔍|📋).*$", "", texte_brut)
@@ -91,6 +113,13 @@ texte_brut = MOTIF_ENTETE_ID_SURNOM.sub(r"**\n\1", texte_brut)
 
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()
+
+table_phrases = get_table_phrases_page(cur, PAGE_CODE)
+if not cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_phrases,)).fetchone():
+    conn.close()
+    raise SystemExit(f"❌ La table '{table_phrases}' (pour '{PAGE_CODE}') n'existe pas dans bm.db. Lance d'abord creer-tables-langues.py.")
+
+print(f"📄 Page : {PAGE_CODE} | Table des phrases : {table_phrases}\n")
 
 # Crée la colonne lien_contenu dans contenus si absente
 cols_contenus = [c[1] for c in cur.execute("PRAGMA table_info(contenus)").fetchall()]
@@ -152,19 +181,41 @@ for idx, sec in enumerate(sections):
 
     lien_fb = ""
     contenu_courant = None
+    phrase_courante = None
     contenus_artiste = []
     incoherence_detectee = None
     phrases_orphelines = False
 
-    for l in lignes[index_debut_contenu:]:
-        if l.lower().startswith("http"):
+    def fermer_phrase():
+        nonlocal phrase_courante
+        if phrase_courante is not None and contenu_courant is not None:
+            texte_complet = "\n".join(x for x in phrase_courante if x).strip()
+            if texte_complet:
+                contenu_courant["phrases"].append(texte_complet)
+        phrase_courante = None
+
+    reste_lignes = lignes[index_debut_contenu:]
+    for i_rel, l in enumerate(reste_lignes):
+        l_low = l.lower()
+        suite = reste_lignes[i_rel + 1] if (i_rel + 1) < len(reste_lignes) else ""
+
+        if l_low.startswith("http"):
+            fermer_phrase()
             if contenu_courant is None:
                 if not lien_fb:
                     lien_fb = l
             else:
-                if not contenu_courant["lien_contenu"]:
-                    contenu_courant["lien_contenu"] = l
-        elif l.lower().endswith(EXTENSIONS_OK):
+                if est_lien_contenu(l):
+                    if not contenu_courant["lien_contenu"]:
+                        contenu_courant["lien_contenu"] = l
+                else:
+                    incoherence_detectee = (
+                        f"nouveau lien de profil '{l}' trouvé après une vidéo (oubli probable de '**' avant un nouvel artiste)"
+                    )
+                    break
+
+        elif l_low.endswith(EXTENSIONS_OK):
+            fermer_phrase()
             if contenu_courant is not None:
                 contenus_artiste.append(contenu_courant)
             contenu_courant = {
@@ -173,24 +224,39 @@ for idx, sec in enumerate(sections):
                 "phrases": [],
                 "lien_contenu": "",
             }
+
         elif l.startswith("-"):
-            texte_ph = l[1:].strip()
             if contenu_courant is None:
                 phrases_orphelines = True
                 incoherence_detectee = f"phrase '{l}' trouvée AVANT toute vidéo .mp4"
                 break
-            if texte_ph:
-                contenu_courant["phrases"].append(texte_ph)
+            fermer_phrase()
+            phrase_courante = [l[1:].strip()]
+
         else:
-            a_des_phrases_apres = any(x.startswith("-") and x[1:].strip() for x in lignes[lignes.index(l):])
-            statut_ph = "a des phrases (-)" if a_des_phrases_apres else "n'a AUCUNE phrase (-)"
-            incoherence_detectee = (
-                f"ligne non reconnue '{l}' (oubli probable de '**' avant un nouvel artiste, qui {statut_ph})"
-            )
-            break
+            # Suite d'une phrase multi-lignes (ex: "🎶 mg", "Mba omeo j'aime...")
+            if phrase_courante is not None:
+                suite_low = suite.lower()
+                est_suite_profil = suite_low.startswith("http") and not est_lien_contenu(suite)
+                est_suite_media_suspect = suite_low.endswith(EXTENSIONS_OK) and ("@" not in l) and (not l.startswith("🎶"))
+                if est_suite_profil or est_suite_media_suspect:
+                    a_des_phrases_apres = any(x.startswith("-") and x[1:].strip() for x in reste_lignes[i_rel:])
+                    statut_ph = "a des phrases (-)" if a_des_phrases_apres else "n'a AUCUNE phrase (-)"
+                    incoherence_detectee = (
+                        f"ligne suspecte '{l}' suivie de '{suite}' (oubli probable de '**' avant un nouvel artiste, qui {statut_ph})"
+                    )
+                    break
+                phrase_courante.append(l)
+            else:
+                a_des_phrases_apres = any(x.startswith("-") and x[1:].strip() for x in reste_lignes[i_rel:])
+                statut_ph = "a des phrases (-)" if a_des_phrases_apres else "n'a AUCUNE phrase (-)"
+                incoherence_detectee = (
+                    f"ligne non reconnue '{l}' (oubli probable de '**' avant un nouvel artiste, qui {statut_ph})"
+                )
+                break
 
     if incoherence_detectee:
-        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in lignes[index_debut_contenu:]) or phrases_orphelines
+        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in reste_lignes) or phrases_orphelines
         statut_global = "a des phrases (-)" if a_des_phrases_bloc else "n'a AUCUNE phrase (-)"
         alertes_incoherences.append((
             nb_deja, nom,
@@ -198,11 +264,12 @@ for idx, sec in enumerate(sections):
         ))
         continue
 
+    fermer_phrase()
     if contenu_courant is not None:
         contenus_artiste.append(contenu_courant)
 
     if not contenus_artiste:
-        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in lignes[index_debut_contenu:])
+        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in reste_lignes)
         statut_global = "a des phrases (-)" if a_des_phrases_bloc else "n'a AUCUNE phrase (-)"
         alertes_sans_video.append((
             nb_deja, nom,
@@ -212,7 +279,6 @@ for idx, sec in enumerate(sections):
 
     videos_valides = 0
     for ct in contenus_artiste:
-        # 1. Toujours signaler si la vidéo n'existe pas sur le disque
         if not os.path.isfile(ct["fichier"]):
             alertes_absents.append((
                 nb_deja, nom,
@@ -226,9 +292,8 @@ for idx, sec in enumerate(sections):
             ))
             continue
 
-        # 2. Signaler si la vidéo existe déjà dans la BD, sans bloquer
         deja_en_bd, a_nouvelles_phrases, lien_ajoute = verifier_deja_enregistre(
-            cur, artiste_id_bd, ct["fichier"], ct["phrases"], ct["lien_contenu"]
+            cur, artiste_id_bd, ct["fichier"], ct["phrases"], ct["lien_contenu"], table_phrases
         )
 
         if deja_en_bd:
@@ -267,7 +332,8 @@ for _, _, ligne_bilan in bilans_artistes:
     print(ligne_bilan)
 
 lignes_py = [
-    f'PAGE_CODE = "{PAGE_CODE}"\n',
+    f'PAGE_CODE = "{PAGE_CODE}"',
+    f'TABLE_PHRASES = "{table_phrases}"\n',
     "nouveaux_artistes = ["
 ]
 
@@ -286,6 +352,7 @@ lignes_py.append("]\n")
 with open(FICHIER_SORTIE, "w", encoding="utf-8") as f:
     f.write("\n".join(lignes_py))
 
+
 def afficher_categorie(titre, liste):
     if liste:
         liste.sort(key=lambda x: (x[0], x[1].lower()))
@@ -293,10 +360,11 @@ def afficher_categorie(titre, liste):
         for _, _, msg in liste:
             print(f"  - {msg}")
 
+
 afficher_categorie("⏭️ DÉJÀ ENREGISTRÉS EN BD", alertes_deja_enregistres)
 afficher_categorie("🎬 ARTISTES SANS AUCUNE VIDÉO", alertes_sans_video)
 afficher_categorie("⚠️ VIDÉOS IGNORÉES (SANS PHRASE '-')", alertes_sans_phrase)
 afficher_categorie("🚫 BLOCS IGNORÉS / INCOHÉRENCES (**)", alertes_incoherences)
 afficher_categorie("📁 FICHIERS ABSENTS SUR LE DISQUE", alertes_absents)
 
-print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) pour '{PAGE_CODE}' ")
+print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) pour '{PAGE_CODE}' (table '{table_phrases}')")

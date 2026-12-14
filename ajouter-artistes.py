@@ -6,6 +6,7 @@ from liste_artistes import PAGE_CODE, nouveaux_artistes
 DB_PATH = "bm.db"
 
 
+
 def nettoyer_id(texte):
     texte = texte.lower().strip()
     texte = re.sub(r"\s+", "-", texte)
