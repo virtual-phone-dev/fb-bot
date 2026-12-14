@@ -7,9 +7,21 @@ DB_PATH = "bm.db"
 DOSSIER_NOUVEAUX = r"C:\autres logiciels\blue music\nouveaux"
 FICHIER_NOTES = "liste.txt"
 FICHIER_SORTIE = "liste_artistes.py"
-PAGE_CODE = "bmfr"
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png")
 MODELES_A_IGNORER = {"1.mp4", "2.mp4", "3.mp4"}
+
+# ======================= MODE AUTRE LISTE =======================
+mode_autres_liste = 1             # 1 = utilise 'autres_liste' | 0 = fonctionne normalement avec liste.txt
+autres_liste = "r bmao.txt"       # nom du fichier txt à lire quand mode_autres_liste = 1
+PAGE_CODE = "bmao"                # page par défaut uniquement si l'artiste est tout nouveau (absent de la BD)
+# =================================================================
+
+if mode_autres_liste not in (0, 1):
+    raise SystemExit("❌ 'mode_autres_liste' doit valoir 1 ou 0.")
+
+fichier_source = autres_liste.strip() if mode_autres_liste == 1 else FICHIER_NOTES
+if not fichier_source:
+    raise SystemExit("❌ Le nom du fichier dans 'autres_liste' est vide.")
 
 
 def get_table_phrases_page(cur, page_code):
@@ -23,19 +35,21 @@ def get_table_phrases_page(cur, page_code):
 
 
 def get_infos_artiste_bd(cur, nom):
+    """Cherche l'artiste sur toutes les pages (priorité à PAGE_CODE en cas d'homonyme)."""
     nom_clean = nom.strip()
     art_id = re.sub(r"\s+", "-", nom_clean.lower())
     row = cur.execute("""
-        SELECT a.id, COUNT(c.id)
+        SELECT a.id, a.page_code, COUNT(c.id)
         FROM artistes a
         LEFT JOIN contenus c ON c.artiste_id = a.id
-        WHERE a.page_code = ?
-          AND (LOWER(a.id) = ? OR LOWER(a.nom) = ? OR LOWER(a.surnom) = ?)
-        GROUP BY a.id
-    """, (PAGE_CODE, art_id, nom_clean.lower(), nom_clean.lower())).fetchone()
+        WHERE LOWER(a.id) = ? OR LOWER(a.nom) = ? OR LOWER(a.surnom) = ?
+        GROUP BY a.id, a.page_code
+        ORDER BY (a.page_code = ?) DESC, a.rowid ASC
+        LIMIT 1
+    """, (art_id, nom_clean.lower(), nom_clean.lower(), PAGE_CODE)).fetchone()
     if row:
-        return row[0], row[1]
-    return None, 0
+        return row[0], row[1], row[2]
+    return None, None, 0
 
 
 def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases, lien_contenu, table_phrases):
@@ -84,8 +98,19 @@ def est_ligne_media_ou_lien_ou_phrase(ligne):
     return False
 
 
-with open(FICHIER_NOTES, "r", encoding="utf-8-sig") as f:
-    texte_brut = f.read()
+def fermer_phrase(phrase_courante, contenu_courant):
+    if phrase_courante is not None and contenu_courant is not None:
+        texte_complet = "\n".join(x for x in phrase_courante if x).strip()
+        if texte_complet:
+            contenu_courant["phrases"].append(texte_complet)
+    return None
+
+
+try:
+    with open(fichier_source, "r", encoding="utf-8-sig") as f:
+        texte_brut = f.read()
+except FileNotFoundError:
+    raise SystemExit(f"❌ Fichier introuvable : '{fichier_source}'")
 
 # Ignore les lignes modèles (1.mp4, 2.mp4, 3.mp4...)
 ignores_set = {m.lower() for m in MODELES_A_IGNORER}
@@ -114,12 +139,12 @@ texte_brut = MOTIF_ENTETE_ID_SURNOM.sub(r"**\n\1", texte_brut)
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()
 
-table_phrases = get_table_phrases_page(cur, PAGE_CODE)
-if not cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_phrases,)).fetchone():
+table_phrases_defaut = get_table_phrases_page(cur, PAGE_CODE)
+if not cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_phrases_defaut,)).fetchone():
     conn.close()
-    raise SystemExit(f"❌ La table '{table_phrases}' (pour '{PAGE_CODE}') n'existe pas dans bm.db. Lance d'abord creer-tables-langues.py.")
+    raise SystemExit(f"❌ La table '{table_phrases_defaut}' (pour '{PAGE_CODE}') n'existe pas dans bm.db. Lance d'abord creer-tables-langues.py.")
 
-print(f"📄 Page : {PAGE_CODE} | Table des phrases : {table_phrases}\n")
+print(f"📄 Fichier : {fichier_source} | Page par défaut (si nouveau) : {PAGE_CODE} ({table_phrases_defaut})\n")
 
 # Crée la colonne lien_contenu dans contenus si absente
 cols_contenus = [c[1] for c in cur.execute("PRAGMA table_info(contenus)").fetchall()]
@@ -151,7 +176,7 @@ for idx, sec in enumerate(sections):
         nom_suspect = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
         a_des_phrases = any(l.startswith("-") and l[1:].strip() for l in lignes[1:])
         statut_ph = "a des phrases (-)" if a_des_phrases else "n'a AUCUNE phrase (-)"
-        _, nb_deja = get_infos_artiste_bd(cur, nom_suspect)
+        _, _, nb_deja = get_infos_artiste_bd(cur, nom_suspect)
         alertes_incoherences.append((
             nb_deja, nom_suspect,
             f"[{nb_deja} contenu(s)] '{nom_suspect}' : '**' manquant au début -> il {statut_ph}, rien enregistré."
@@ -177,7 +202,12 @@ for idx, sec in enumerate(sections):
         nom = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
         index_debut_contenu = 1
 
-    artiste_id_bd, nb_deja = get_infos_artiste_bd(cur, nom)
+    artiste_id_bd, page_bd, nb_deja = get_infos_artiste_bd(cur, nom)
+    page_effective = page_bd if page_bd else PAGE_CODE
+    table_phrases_art = get_table_phrases_page(cur, page_effective)
+    if not cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_phrases_art,)).fetchone():
+        conn.close()
+        raise SystemExit(f"❌ La table '{table_phrases_art}' (pour '{page_effective}') n'existe pas dans bm.db. Lance d'abord creer-tables-langues.py.")
 
     lien_fb = ""
     contenu_courant = None
@@ -186,21 +216,13 @@ for idx, sec in enumerate(sections):
     incoherence_detectee = None
     phrases_orphelines = False
 
-    def fermer_phrase():
-        nonlocal phrase_courante
-        if phrase_courante is not None and contenu_courant is not None:
-            texte_complet = "\n".join(x for x in phrase_courante if x).strip()
-            if texte_complet:
-                contenu_courant["phrases"].append(texte_complet)
-        phrase_courante = None
-
     reste_lignes = lignes[index_debut_contenu:]
     for i_rel, l in enumerate(reste_lignes):
         l_low = l.lower()
         suite = reste_lignes[i_rel + 1] if (i_rel + 1) < len(reste_lignes) else ""
 
         if l_low.startswith("http"):
-            fermer_phrase()
+            phrase_courante = fermer_phrase(phrase_courante, contenu_courant)
             if contenu_courant is None:
                 if not lien_fb:
                     lien_fb = l
@@ -215,7 +237,7 @@ for idx, sec in enumerate(sections):
                     break
 
         elif l_low.endswith(EXTENSIONS_OK):
-            fermer_phrase()
+            phrase_courante = fermer_phrase(phrase_courante, contenu_courant)
             if contenu_courant is not None:
                 contenus_artiste.append(contenu_courant)
             contenu_courant = {
@@ -230,11 +252,10 @@ for idx, sec in enumerate(sections):
                 phrases_orphelines = True
                 incoherence_detectee = f"phrase '{l}' trouvée AVANT toute vidéo .mp4"
                 break
-            fermer_phrase()
+            phrase_courante = fermer_phrase(phrase_courante, contenu_courant)
             phrase_courante = [l[1:].strip()]
 
         else:
-            # Suite d'une phrase multi-lignes (ex: "🎶 mg", "Mba omeo j'aime...")
             if phrase_courante is not None:
                 suite_low = suite.lower()
                 est_suite_profil = suite_low.startswith("http") and not est_lien_contenu(suite)
@@ -264,7 +285,7 @@ for idx, sec in enumerate(sections):
         ))
         continue
 
-    fermer_phrase()
+    phrase_courante = fermer_phrase(phrase_courante, contenu_courant)
     if contenu_courant is not None:
         contenus_artiste.append(contenu_courant)
 
@@ -293,7 +314,7 @@ for idx, sec in enumerate(sections):
             continue
 
         deja_en_bd, a_nouvelles_phrases, lien_ajoute = verifier_deja_enregistre(
-            cur, artiste_id_bd, ct["fichier"], ct["phrases"], ct["lien_contenu"], table_phrases
+            cur, artiste_id_bd, ct["fichier"], ct["phrases"], ct["lien_contenu"], table_phrases_art
         )
 
         if deja_en_bd:
@@ -305,7 +326,7 @@ for idx, sec in enumerate(sections):
             suffixe = f" ({', '.join(details)})" if details else ""
             alertes_deja_enregistres.append((
                 nb_deja, nom,
-                f"[{nb_deja} contenu(s) au total en BD] '{nom}' : '{ct['nom_fichier']}' existe déjà en BD{suffixe}."
+                f"[{nb_deja} contenu(s) au total en BD] '{nom}' ({page_effective} -> {table_phrases_art}) : '{ct['nom_fichier']}' existe déjà en BD{suffixe}."
             ))
 
         entrees_finales.append({
@@ -319,9 +340,10 @@ for idx, sec in enumerate(sections):
         videos_valides += 1
 
     tag_ecriture = f" [écriture: {ecriture}]" if ecriture != "0" else ""
+    tag_page = f" [{page_effective} -> {table_phrases_art}]"
     bilans_artistes.append((
         nb_deja, nom,
-        f"👤 [{nb_deja} contenu(s) en BD] {nom}{tag_ecriture} -> +{videos_valides} vidéo(s) prête(s) à ajouter"
+        f"👤 [{nb_deja} contenu(s) en BD] {nom}{tag_ecriture}{tag_page} -> +{videos_valides} vidéo(s) prête(s) à ajouter"
     ))
 
 conn.commit()
@@ -332,8 +354,7 @@ for _, _, ligne_bilan in bilans_artistes:
     print(ligne_bilan)
 
 lignes_py = [
-    f'PAGE_CODE = "{PAGE_CODE}"',
-    f'TABLE_PHRASES = "{table_phrases}"\n',
+    f'PAGE_CODE = "{PAGE_CODE}"\n',
     "nouveaux_artistes = ["
 ]
 
@@ -367,4 +388,4 @@ afficher_categorie("⚠️ VIDÉOS IGNORÉES (SANS PHRASE '-')", alertes_sans_ph
 afficher_categorie("🚫 BLOCS IGNORÉS / INCOHÉRENCES (**)", alertes_incoherences)
 afficher_categorie("📁 FICHIERS ABSENTS SUR LE DISQUE", alertes_absents)
 
-print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) pour '{PAGE_CODE}' (table '{table_phrases}')")
+print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) prêtes dans '{FICHIER_SORTIE}'")

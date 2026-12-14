@@ -6,11 +6,20 @@ from liste_artistes import PAGE_CODE, nouveaux_artistes
 DB_PATH = "bm.db"
 
 
-
 def nettoyer_id(texte):
     texte = texte.lower().strip()
     texte = re.sub(r"\s+", "-", texte)
     return texte
+
+
+def get_table_phrases_page(cur, page_code):
+    cols_pages = [c[1] for c in cur.execute("PRAGMA table_info(pages)").fetchall()]
+    if "table_phrases" not in cols_pages:
+        return "phrases"
+    row = cur.execute("SELECT table_phrases FROM pages WHERE page_code = ?", (page_code,)).fetchone()
+    if row and row[0] and row[0].strip():
+        return row[0].strip()
+    return "phrases"
 
 
 conn = sqlite3.connect(DB_PATH)
@@ -30,9 +39,7 @@ if not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (PAGE_CODE,)).fetc
     conn.close()
     raise SystemExit(f"❌ La page '{PAGE_CODE}' n'existe pas. Lance d'abord ajouter-page.py.")
 
-
 nb_enregistres = 0
-
 
 for art in nouveaux_artistes:
     nom = art["nom"].strip()
@@ -47,22 +54,28 @@ for art in nouveaux_artistes:
         existant = cur.execute("""
             SELECT id, page_code, COALESCE(lien_fb, '') FROM artistes
             WHERE LOWER(id) = ? OR LOWER(nom) = ? OR LOWER(surnom) = ?
-        """, (artiste_id, nom.lower(), nom.lower())).fetchone()
+            ORDER BY (page_code = ?) DESC, rowid ASC
+            LIMIT 1
+        """, (artiste_id, nom.lower(), nom.lower(), PAGE_CODE)).fetchone()
     else:
         existant = cur.execute("""
             SELECT id, page_code, COALESCE(lien_fb, '') FROM artistes
             WHERE LOWER(id) = ? OR LOWER(nom) = ?
-        """, (artiste_id, nom.lower())).fetchone()
+            ORDER BY (page_code = ?) DESC, rowid ASC
+            LIMIT 1
+        """, (artiste_id, nom.lower(), PAGE_CODE)).fetchone()
 
     if existant:
         artiste_id = existant[0]
-        if existant[1] != PAGE_CODE:
-            print(f"⚠️ {nom} est déjà sur la page '{existant[1]}' (pas '{PAGE_CODE}') : contenu ajouté à cet artiste, il reste sur '{existant[1]}'.")
+        page_effective = existant[1]
+        if page_effective != PAGE_CODE:
+            print(f"⚠️ {nom} est sur '{page_effective}' (pas '{PAGE_CODE}') : il reste sur '{page_effective}'.")
         if a_ecriture and ecriture != "0":
             cur.execute("UPDATE artistes SET ecriture = ? WHERE id = ?", (ecriture, artiste_id))
         if lien_fb and not existant[2].strip():
             cur.execute("UPDATE artistes SET lien_fb = ? WHERE id = ?", (lien_fb, artiste_id))
     else:
+        page_effective = PAGE_CODE
         if a_surnom and a_ecriture:
             cur.execute("""
                 INSERT INTO artistes (id, page_code, nom, lien_fb, serieux, ancien, surnom, ecriture)
@@ -84,9 +97,14 @@ for art in nouveaux_artistes:
                 VALUES (?, ?, ?, ?, 1, 0)
             """, (artiste_id, PAGE_CODE, nom, lien_fb))
 
+    table_phrases = get_table_phrases_page(cur, page_effective)
+    if not cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_phrases,)).fetchone():
+        conn.close()
+        raise SystemExit(f"❌ La table '{table_phrases}' (pour '{page_effective}') n'existe pas dans bm.db. Lance d'abord creer-tables-langues.py.")
+
     video_deja = cur.execute("""
         SELECT id, COALESCE(lien_contenu, '') FROM contenus
-        WHERE artiste_id = ? AND fichier = ?
+        WHERE artiste_id = ? AND LOWER(fichier) = LOWER(?)
     """, (artiste_id, fichier)).fetchone()
 
     lien_mis_a_jour = False
@@ -111,27 +129,31 @@ for art in nouveaux_artistes:
         nouvelle_video = True
 
     liste_phrases = art.get("phrases") or ([art["phrase"]] if art.get("phrase") else [])
-    nb_ph_existantes = cur.execute("SELECT COUNT(*) FROM phrases WHERE id LIKE ?", (f"{contenu_id}-ph%",)).fetchone()[0]
+    nb_ph_existantes = cur.execute(
+        f'SELECT COUNT(*) FROM "{table_phrases}" WHERE id LIKE ?',
+        (f"{contenu_id}-ph%",),
+    ).fetchone()[0]
 
     ajoutees_ph = 0
     for texte_ph in liste_phrases:
-        ph_deja = cur.execute("""
-            SELECT 1 FROM phrases WHERE id LIKE ? AND texte = ?
-        """, (f"{contenu_id}-ph%", texte_ph)).fetchone()
+        ph_deja = cur.execute(
+            f'SELECT 1 FROM "{table_phrases}" WHERE id LIKE ? AND texte = ?',
+            (f"{contenu_id}-ph%", texte_ph),
+        ).fetchone()
 
         if ph_deja:
             continue
 
         n = nb_ph_existantes + 1
-        while cur.execute("SELECT 1 FROM phrases WHERE id = ?", (f"{contenu_id}-ph{n}",)).fetchone():
+        while cur.execute(f'SELECT 1 FROM "{table_phrases}" WHERE id = ?', (f"{contenu_id}-ph{n}",)).fetchone():
             n += 1
         phrase_id = f"{contenu_id}-ph{n}"
         nb_ph_existantes += 1
 
-        cur.execute("""
-            INSERT INTO phrases (id, texte, nb_fois_utilisee)
-            VALUES (?, ?, 0)
-        """, (phrase_id, texte_ph))
+        cur.execute(
+            f'INSERT INTO "{table_phrases}" (id, texte, nb_fois_utilisee) VALUES (?, ?, 0)',
+            (phrase_id, texte_ph),
+        )
         ajoutees_ph += 1
 
     total_contenus = cur.execute("""
@@ -142,7 +164,7 @@ for art in nouveaux_artistes:
 
     if nouvelle_video:
         nb_enregistres += 1
-        print(f"✅ {nom} (écriture: {ecriture}) -> Contenu: {contenu_id} ({nom_fichier}{tag_lien}) | {ajoutees_ph} phrase(s) ajoutée(s) | Total en BD : {total_contenus} contenu(s)")
+        print(f"✅ {nom} [{page_effective} -> {table_phrases}] (écriture: {ecriture}) -> Contenu: {contenu_id} ({nom_fichier}{tag_lien}) | {ajoutees_ph} phrase(s) ajoutée(s) | Total en BD : {total_contenus} contenu(s)")
     elif ajoutees_ph > 0 or lien_mis_a_jour:
         nb_enregistres += 1
         details = []
@@ -150,11 +172,10 @@ for art in nouveaux_artistes:
             details.append(f"{ajoutees_ph} nouvelle(s) phrase(s)")
         if lien_mis_a_jour:
             details.append("lien_contenu ajouté")
-        print(f"➕ {nom} ({contenu_id} / {nom_fichier}) : {', '.join(details)} | Total en BD : {total_contenus} contenu(s)")
+        print(f"➕ {nom} [{page_effective} -> {table_phrases}] ({contenu_id} / {nom_fichier}) : {', '.join(details)} | Total en BD : {total_contenus} contenu(s)")
     else:
-        print(f"⏭️ {nom} ({contenu_id} / {nom_fichier}) : déjà enregistré | Total en BD : {total_contenus} contenu(s)")
-
+        print(f"⏭️ {nom} [{page_effective} -> {table_phrases}] ({contenu_id} / {nom_fichier}) : déjà enregistré | Total en BD : {total_contenus} contenu(s)")
 
 conn.commit()
 conn.close()
-print(f"\n🎉 {nb_enregistres} artiste(s) enregistré(s) pour {PAGE_CODE} !")
+print(f"\n🎉 {nb_enregistres} artiste(s) enregistré(s) !")

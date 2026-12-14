@@ -121,7 +121,7 @@ def publier_photo(session, page_id, token, image_path, description):
     return data.get("post_id") or data.get("id")
 
 
-def choisir_contenu_et_phrase(cur, art_id, dernier_contenu_id):
+def choisir_contenu_et_phrase(cur, art_id, dernier_contenu_id, table_phrases):
     contenus = cur.execute("""
         SELECT * FROM contenus
         WHERE artiste_id = ?
@@ -138,8 +138,8 @@ def choisir_contenu_et_phrase(cur, art_id, dernier_contenu_id):
         if not os.path.isfile(ct["fichier"]):
             fichier_manquant = ct["fichier"]
             continue
-        phrases = cur.execute("""
-            SELECT * FROM phrases
+        phrases = cur.execute(f"""
+            SELECT * FROM "{table_phrases}"
             WHERE id LIKE ?
             ORDER BY nb_fois_utilisee ASC
         """, (f"{ct['id']}-ph%",)).fetchall()
@@ -208,10 +208,20 @@ def lancer_robot():
             page_code = page["page_code"]
             page_id = page["page_id"]
             token = page["access_token"]
+            table_phrases = (
+                page["table_phrases"].strip()
+                if "table_phrases" in page.keys() and page["table_phrases"]
+                else "phrases"
+            )
             est_page_lente = page_code.lower() in pages_lentes
 
             tag_lente = " 🐢 [PAGE LENTE]" if est_page_lente else ""
-            print(f"\n================ PAGE : {page['nom_page']} ({page_code}){tag_lente} ================")
+            print(f"\n================ PAGE : {page['nom_page']} ({page_code}) [table: {table_phrases}]{tag_lente} ================")
+
+            if not cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_phrases,)).fetchone():
+                print(f"⚠️ Table de phrases '{table_phrases}' introuvable pour '{page_code}' — page ignorée.")
+                continue
+
             if est_page_lente:
                 print(
                     f"⚙️ Règles page lente : {nombre_posts_lente} posts max par salve, "
@@ -282,7 +292,7 @@ def lancer_robot():
                 art_nom = art["nom"]
                 dernier_ct = art["dernier_contenu_id"] or ""
 
-                contenu, phrase, err = choisir_contenu_et_phrase(cur, art_id, dernier_ct)
+                contenu, phrase, err = choisir_contenu_et_phrase(cur, art_id, dernier_ct, table_phrases)
                 if err:
                     type_err, info = err
                     if type_err == "aucun_contenu":
@@ -290,7 +300,7 @@ def lancer_robot():
                     elif type_err == "fichier_introuvable":
                         print(f"❌ Fichier introuvable : {info}")
                     else:
-                        print(f"⚠️ {art_nom} ({info}) : aucune phrase trouvée.")
+                        print(f"⚠️ {art_nom} ({info}) : aucune phrase trouvée dans '{table_phrases}'.")
                     continue
 
                 fichier = contenu["fichier"]
@@ -318,7 +328,10 @@ def lancer_robot():
                         (aujourdhui, contenu["id"], art_id),
                     )
                     cur.execute("UPDATE contenus SET nb_fois_publie = nb_fois_publie + 1 WHERE id = ?", (contenu["id"],))
-                    cur.execute("UPDATE phrases SET nb_fois_utilisee = nb_fois_utilisee + 1 WHERE id = ?", (phrase["id"],))
+                    cur.execute(
+                        f'UPDATE "{table_phrases}" SET nb_fois_utilisee = nb_fois_utilisee + 1 WHERE id = ?',
+                        (phrase["id"],),
+                    )
                     conn.commit()
                     fait += 1
                     publies_salve += 1
