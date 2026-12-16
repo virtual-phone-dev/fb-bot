@@ -1,12 +1,20 @@
 import os
 import time
+import random
 import sqlite3
 import requests
+from datetime import datetime
+
+# Enregistrement de l'historique dans histo.db
+try:
+    from histo import enregistrer_aime_ta_star
+except ImportError:
+    enregistrer_aime_ta_star = None
 
 DB_PATH = "bm.db"
 VERSION = "v27.0"
-PAGE_CODE = "bmbj"           # Code de la page cible (ex: "bm", "hfr", "bmcg"...)
-PAUSE_ENTRE_POSTS = 15     # Pause de sécurité entre deux posts Aime ta star
+PAGE_CODE = "bmfr"           # Code de la page cible (ex: "bm", "hfr", "bmcg"...)
+PAUSE_ENTRE_POSTS = 15       # Pause de sécurité entre deux posts Aime ta star
 
 
 def check_response(response, etape):
@@ -17,6 +25,7 @@ def check_response(response, etape):
     if not response.ok or "error" in result:
         raise Exception(f"{etape} : {result}")
     return result
+
 
 def publier_multi_photos(session, page_id, token, liste_photos, legende):
     """
@@ -48,6 +57,7 @@ def publier_multi_photos(session, page_id, token, liste_photos, legende):
     data_feed = check_response(res_feed, "PUBLICATION CARROUSEL")
     return data_feed.get("id")
 
+
 def calculer_tailles_groupes(n, max_taille=10, min_taille=5):
     """
     Calcule les tailles exactes de chaque post :
@@ -65,6 +75,7 @@ def calculer_tailles_groupes(n, max_taille=10, min_taille=5):
         tailles.append(min_taille)
         return tailles
     return [min(max_taille, n - i) for i in range(0, n, max_taille)]
+
 
 def construire_groupes_hommes_puis_femmes(hommes, femmes):
     """
@@ -86,10 +97,21 @@ def construire_groupes_hommes_puis_femmes(hommes, femmes):
         index += t
     return groupes
 
+
 def lancer_aime_ta_star():
+    maintenant = datetime.now()
+    aujourdhui = maintenant.strftime("%d-%m-%Y")
+
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
+
+    # Ajoute la colonne derniere_photo_id dans artistes si elle n'existe pas encore
+    cols_artistes = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+    if "derniere_photo_id" not in cols_artistes:
+        cur.execute("ALTER TABLE artistes ADD COLUMN derniere_photo_id TEXT DEFAULT ''")
+        conn.commit()
+
     session = requests.Session()
 
     try:
@@ -118,12 +140,26 @@ def lancer_aime_ta_star():
             photos = cur.execute("""
                 SELECT * FROM photos_stars
                 WHERE artiste_id = ?
-                ORDER BY nb_fois_utilisee ASC, rowid ASC
             """, (art["id"],)).fetchall()
-            photo = next((p for p in photos if os.path.isfile(p["fichier"])), None)
 
-            if photo:
+            photos_valides = [p for p in photos if p["fichier"] and os.path.isfile(p["fichier"])]
+
+            if photos_valides:
+                derniere_photo = str(art["derniere_photo_id"] or "")
+
+                # 🚫 Exclut formellement la photo d'hier si l'artiste en a au moins 2 valides
+                if derniere_photo and len(photos_valides) > 1:
+                    autres = [p for p in photos_valides if str(p["id"]) != derniere_photo]
+                    if autres:
+                        photos_valides = autres
+
+                # 🎲 Sélection très aléatoire parmi les photos les moins utilisées restantes
+                min_use = min(p["nb_fois_utilisee"] for p in photos_valides)
+                candidats = [p for p in photos_valides if p["nb_fois_utilisee"] == min_use]
+                photo = random.choice(candidats)
+
                 item = {
+                    "artiste_id": art["id"],
                     "artiste_nom": art["nom"],
                     "photo_id": photo["id"],
                     "fichier": photo["fichier"],
@@ -155,7 +191,6 @@ def lancer_aime_ta_star():
             ]
             legende = "Aime ta star ❤️❤️❤️\n\n" + "\n".join(lignes_tags)
 
-
             fichiers = [item["fichier"] for item in groupe]
             nb_f = sum(1 for item in groupe if item["femme"] == 1)
             nb_h = len(groupe) - nb_f
@@ -170,7 +205,17 @@ def lancer_aime_ta_star():
                         "UPDATE photos_stars SET nb_fois_utilisee = nb_fois_utilisee + 1 WHERE id = ?",
                         (item["photo_id"],)
                     )
+                    # Enregistre l'ID de la photo pour ne JAMAIS la republier demain
+                    cur.execute(
+                        "UPDATE artistes SET derniere_photo_id = ? WHERE id = ?",
+                        (str(item["photo_id"]), item["artiste_id"])
+                    )
                 conn.commit()
+
+                # Enregistrement dans histo.db (1 post carrousel + la liste de ses participants)
+                if enregistrer_aime_ta_star:
+                    participants = [(it["artiste_id"], it["artiste_nom"]) for it in groupe]
+                    enregistrer_aime_ta_star(PAGE_CODE, aujourdhui, 1, participants)
 
                 print(f"✅ SUCCÈS ! Post Aime ta star publié (ID : {post_id})")
                 if idx < len(groupes):
@@ -186,7 +231,8 @@ def lancer_aime_ta_star():
     finally:
         session.close()
         conn.close()
-        print("\n🏁 Cycle Aime ta star terminé !")
+        print(f"\n🏁 Cycle Aime ta star terminé sur {PAGE_CODE} !")
+
 
 if __name__ == "__main__":
     lancer_aime_ta_star()

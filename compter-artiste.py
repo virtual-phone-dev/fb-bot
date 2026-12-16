@@ -5,7 +5,7 @@ import sys
 import unicodedata
 
 # ======================= CONFIG =======================
-FICHIER = "r bmfr.txt"     # ou lance : python compter-artiste.py "r bmmg2.txt"
+FICHIER = "r bm.txt"        # ou lance : python compter-artiste.py "r bmmg2.txt"
 DB_PATH = "bm.db"
 VERIFIER_BD = 1             # 1 = signale si un artiste/lien existe déjà dans bm.db | 0 = non
 VERIFIER_DISQUE = 0         # 1 = vérifie si les .mp4 existent déjà dans DOSSIER_NOUVEAUX | 0 = non
@@ -51,7 +51,6 @@ try:
 except FileNotFoundError:
     raise SystemExit(f"❌ Fichier introuvable : '{FICHIER}'")
 
-# Ignore les lignes modèles (1.mp4, 2.mp4, 3.mp4...) partout dans le fichier
 ignores_set = {m.lower() for m in MODELES_A_IGNORER}
 texte_brut = "\n".join(
     l for l in texte_brut.splitlines()
@@ -86,7 +85,6 @@ for idx, sec in enumerate(sections):
         incoherences.append(f"Section #{idx} : nom d'artiste manquant après '**' (trouvé '{lignes[0]}').")
         continue
 
-    # Récupère l'en-tête (1 ligne = nom, 2 lignes = ecriture + nom) avant le 1er lien/média/phrase
     entete = []
     pos = 0
     while pos < len(lignes) and not est_media_lien_ou_phrase(lignes[pos]):
@@ -213,7 +211,7 @@ for idx, sec in enumerate(sections):
         "videos": videos,
     })
 
-# Vérification optionnelle dans bm.db
+# Vérification détaillée dans bm.db
 deja_en_bd = []
 if VERIFIER_BD == 1 and os.path.isfile(DB_PATH):
     conn = sqlite3.connect(DB_PATH)
@@ -221,29 +219,46 @@ if VERIFIER_BD == 1 and os.path.isfile(DB_PATH):
     cur = conn.cursor()
     cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
 
-    noms_bd = {}
-    liens_bd = {}
+    index_par_nom = {}
+    index_par_id = {}
+    index_par_surnom = {}
+    index_par_lien = {}
+
     for r in cur.execute("SELECT * FROM artistes").fetchall():
         info = f"{r['nom']} ({r['id']}, page={r['page_code']}, serieux={r['serieux']}, ancien={r['ancien']})"
-        for c in ("id", "nom", "surnom"):
-            if c in cols and r[c]:
-                noms_bd.setdefault(normaliser(r[c]), []).append(info)
-        if r["lien_fb"]:
+        if "id" in cols and r["id"]:
+            index_par_id.setdefault(normaliser(r["id"]), []).append(info)
+        if "nom" in cols and r["nom"]:
+            index_par_nom.setdefault(normaliser(r["nom"]), []).append(info)
+        if "surnom" in cols and r["surnom"]:
+            index_par_surnom.setdefault(normaliser(r["surnom"]), []).append(info)
+        if "lien_fb" in cols and r["lien_fb"]:
             kl = cle_lien(r["lien_fb"])
             if kl:
-                liens_bd.setdefault(kl, []).append(info)
+                index_par_lien.setdefault(kl, []).append((info, r["lien_fb"]))
     conn.close()
 
     for a in artistes:
         cn = normaliser(a["nom"])
         slug = re.sub(r"\s+", "-", cn)
-        trouve = noms_bd.get(cn) or noms_bd.get(slug)
-        if not trouve and a["lien_fb"]:
+        raisons = []
+
+        if cn in index_par_nom:
+            raisons.append(f"par nom: {', '.join(dict.fromkeys(index_par_nom[cn]))}")
+        elif slug in index_par_id or cn in index_par_id:
+            trouves = index_par_id.get(slug) or index_par_id.get(cn)
+            raisons.append(f"par id: {', '.join(dict.fromkeys(trouves))}")
+        elif cn in index_par_surnom:
+            raisons.append(f"par surnom: {', '.join(dict.fromkeys(index_par_surnom[cn]))}")
+
+        if a["lien_fb"]:
             kl = cle_lien(a["lien_fb"])
-            if kl:
-                trouve = liens_bd.get(kl)
-        if trouve:
-            deja_en_bd.append(f"'{a['nom']}' existe déjà en BD -> {', '.join(dict.fromkeys(trouve))}")
+            if kl and kl in index_par_lien:
+                infos = [f"{inf} [lien BD: {l_bd}]" for inf, l_bd in index_par_lien[kl]]
+                raisons.append(f"par lien Facebook ({kl}): {', '.join(dict.fromkeys(infos))}")
+
+        if raisons:
+            deja_en_bd.append(f"'{a['nom']}' -> {' | '.join(raisons)}")
 
 # ============================ AFFICHAGE ============================
 nb_total = len(artistes)

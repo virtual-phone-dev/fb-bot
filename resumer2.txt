@@ -1,0 +1,47 @@
+Voici le résumé complet de mon projet Python "Blue Music" (Windows + SQLite + Facebook Graph API v27.0) pour continuer sans tout réexpliquer :
+
+1. BASES DE DONNÉES
+- bm.db :
+  * pages(page_code, nom_page, page_id, access_token, table_phrases)
+    - Par défaut table_phrases = 'phrases' (français : bm, bmfr, bmbj, bmcg, tm...).
+    - Langues étrangères : bmao -> p_pt (portugais), bmmg -> p_mg (malgache).
+  * artistes(id, page_code, nom, lien_fb, serieux, ancien, surnom, femme, ecriture, ecriture2, ecriture3, mois, revenu, jamais, dernier_contenu_id, derniere_photo_id)
+    - Fidèle : serieux=1, ancien=1 | Nouveau/Revenant : serieux=1, ancien=0 | Pas sérieux : serieux=0 | Jamais : jamais=1 (exclu partout).
+    - mois au format JJ-MM-AAAA.
+  * contenus(id, artiste_id, fichier, nb_fois_publie, lien_contenu) — ex: dixon-ct1 (dossier : C:\autres logiciels\blue music\nouveaux)
+  * phrases / p_pt / p_mg(id, texte, nb_fois_utilisee) — ex: dixon-ct1-ph1 (le @ est remplacé par @nom ; supporte les blocs multi-lignes bilingues avec "🎶").
+  * photos_stars(id, artiste_id, fichier, nb_fois_utilisee)
+  * compteurs_jour, villes
+- histo.db :
+  * publications(artiste_id, nom, page_code, date_pub, heure_pub, contenu_id)
+  * stars_evenements(page_code, date_jour, nb_posts, heure_pub)
+  * stars_participants(page_code, date_jour, artiste_id, nom)
+
+2. RÈGLES MÉTIER & PRÉFÉRENCES
+- Plafond : 50 fidèles max/page (pour Aime ta star + robot-publier ≈ 100 mentions/24h).
+- Nouveaux : rafale de 30 max/jour si < 50 fidèles, 0 si >= 50 fidèles.
+- Abréviations perso : "p" = phrases (p_pt, p_mg), "r" = rafale (r bmao.txt).
+- Style de code préféré : réglages simples en 0 / 1 / 2 en haut du fichier (ex: simulation = 1/0, page_code = 0 pour tout), affichage console groupé par grands titres, fichiers .txt ouverts dans Bloc-notes Windows.
+
+3. SCRIPTS PRINCIPAUX DÉJÀ EN PLACE
+- robot-publier.py : config intégrée (ancien=0/1/2/3), lit table_phrases de la page, exclut dernier_contenu_id + choix aléatoire, gère robot-publier-pages-lente.txt (10 posts -> pause 5-10 min), pause 7-15s, enregistre dans histo.db.
+- aime-ta-stars.py : carrousels <=10 (min 5, femmes regroupées à la fin et en 1er dans les posts), exclut derniere_photo_id + choix aléatoire, enregistre dans histo.db.
+- histo.py : tableau quotidien (posts solo, posts stars, total posts, artistes stars) + classement des plus fidèles.
+- chef.py : lit chef-liste-pages.txt (= 1/0), orchestre par argparse sans dupliquer le code dans chef.py, écrit chef.txt et ouvre des fichiers indépendants dans sorties_chef/ :
+  nettoyer-rapport.py -> (pause ajouter-ecriture.py) -> mettre-pas-serieux-auto.py (ancien=2) -> mettre-serieux.py -> mettre-nouveau.py (sur revenu.txt) -> bilan-contenus-artistes-non-publier.py (anciens & nouveaux) -> verifier-photos-manquantes.py (<4 photos).
+- fermer-bloc-note.py : ferme toutes les fenêtres notepad.exe.
+- compter-artiste.py : compte et vérifie les rafales "**" (phrases multi-lignes 🎶, ignore 1.mp4/2.mp4/3.mp4).
+- generer-liste.py & ajouter-artistes.py : mode_autres_liste, lien_contenu, phrases multi-lignes, utilisent automatiquement la table_phrases de la vraie page de l'artiste existant, bilan groupé par artiste.
+- verifier-contenus-disque.py : nettoie contenus absents + phrases -ph% dans toutes les tables de phrases.
+- telecharger-video.py : télécharge les Reels FB via yt-dlp.
+- transferer-artistes.py / transferer-artistes-special.py / transferer-artistes-automatique.py (tirage aléatoire, min_jours=32 pour pas sérieux, exclut jamais=1).
+- Autres utilitaires : ajouter-artistes-revenue.py, afficher-par-date.py, maj-mois.py, corriger-artiste.py, verifier-nouveaux.py.
+
+4. CE QU'IL RESTE À CODER PLUS TARD
+- Filtre `COALESCE(jamais, 0) = 0` à ajouter dans robot-publier.py, aime-ta-stars.py et transferer-artistes.py.
+- Téléchargement par lot yt-dlp (depuis liste.txt ou fichier de liens).
+- Brancher les stories, l'équilibrage automatique à 50 fidèles, et l'extraction auto du français depuis les blocs bilingues vers `phrases` si besoin.
+
+Dis-moi "OK" quand tu es prêt, et je te donne ce sur quoi on travaille maintenant.
+
+

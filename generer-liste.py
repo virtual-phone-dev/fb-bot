@@ -1,27 +1,216 @@
 import os
 import re
 import json
+import time
+import shutil
 import sqlite3
+import unicodedata
+
+try:
+    import yt_dlp
+except ImportError:
+    yt_dlp = None
 
 DB_PATH = "bm.db"
 DOSSIER_NOUVEAUX = r"C:\autres logiciels\blue music\nouveaux"
+DOSSIER_PHRASES = r"C:\autres logiciels\blue music\phrases"
 FICHIER_NOTES = "liste.txt"
 FICHIER_SORTIE = "liste_artistes.py"
+FICHIER_CODES_PHRASES = "danse2.txt"
+CACHE_TELECHARGEMENTS = ".cache_telechargements.json"
+
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png")
 MODELES_A_IGNORER = {"1.mp4", "2.mp4", "3.mp4"}
 
 # ======================= MODE AUTRE LISTE =======================
 mode_autres_liste = 1             # 1 = utilise 'autres_liste' | 0 = fonctionne normalement avec liste.txt
-autres_liste = "r bmao.txt"       # nom du fichier txt à lire quand mode_autres_liste = 1
-PAGE_CODE = "bmao"                # page par défaut uniquement si l'artiste est tout nouveau (absent de la BD)
+autres_liste = "r bmbj.txt"       # nom du fichier txt à lire quand mode_autres_liste = 1
+PAGE_CODE = "bmbj"                # page par défaut uniquement si l'artiste est tout nouveau (absent de la BD)
+
+TELECHARGER_VIDEOS = 1            # 1 = télécharge automatiquement les vidéos manquantes | 0 = vérifie sans télécharger
+PAUSE_TELECHARGEMENT = 2          # pause en secondes entre 2 téléchargements
 # =================================================================
 
 if mode_autres_liste not in (0, 1):
     raise SystemExit("❌ 'mode_autres_liste' doit valoir 1 ou 0.")
+if TELECHARGER_VIDEOS not in (0, 1):
+    raise SystemExit("❌ 'TELECHARGER_VIDEOS' doit valoir 1 ou 0.")
 
 fichier_source = autres_liste.strip() if mode_autres_liste == 1 else FICHIER_NOTES
 if not fichier_source:
     raise SystemExit("❌ Le nom du fichier dans 'autres_liste' est vide.")
+
+
+def enlever_accents(texte):
+    if not texte:
+        return ""
+    nfkd = unicodedata.normalize("NFKD", texte)
+    sans_acc = "".join(c for c in nfkd if not unicodedata.combining(c))
+    remplacements = {
+        "ø": "o", "Ø": "O",
+        "œ": "oe", "Œ": "OE",
+        "æ": "ae", "Æ": "AE",
+        "ß": "ss",
+    }
+    for k, v in remplacements.items():
+        sans_acc = sans_acc.replace(k, v)
+    return sans_acc
+
+
+def normaliser_texte(texte):
+    return unicodedata.normalize("NFKC", texte).lower().strip()
+
+
+def normaliser_code(code):
+    sans_parentheses = re.sub(r"\([^)]*\)", " ", code)
+    return " ".join(normaliser_texte(sans_parentheses).split())
+
+
+def extraire_flags_etoiles(flags_str):
+    if not flags_str:
+        return 0, 0
+    tokens = set(re.findall(r"[a-z0-9_]+", flags_str.lower()))
+    pv = 1 if "pv" in tokens else 0
+    pp = 1 if "pp" in tokens else 0
+    return pv, pp
+
+
+def cle_lien_contenu(url):
+    if not url:
+        return ""
+    u = url.strip()
+    m = re.search(r"/reel/(\d+)", u, re.IGNORECASE)
+    if m:
+        return f"reel:{m.group(1)}"
+    m = re.search(r"/videos/(?:[^/]+/)?(\d+)", u, re.IGNORECASE)
+    if m:
+        return f"video:{m.group(1)}"
+    m = re.search(r"[?&]v=([^&]+)", u, re.IGNORECASE)
+    if m:
+        return f"v:{m.group(1)}"
+    return u.rstrip("/").lower()
+
+
+def est_lien_contenu(url):
+    u = url.lower()
+    return any(x in u for x in ("/reel/", "/videos/", "/watch", "/photo", "/share/", "/posts/", "permalink.php", "story.php"))
+
+
+def est_ligne_media_ou_lien_ou_phrase(ligne):
+    l_low = ligne.lower()
+    return l_low.startswith("http") or l_low.endswith(EXTENSIONS_OK) or ligne.startswith("-")
+
+
+def trouver_ffmpeg():
+    chemin = shutil.which("ffmpeg")
+    if chemin:
+        return chemin
+    local_ffmpeg = os.path.abspath("ffmpeg.exe")
+    if os.path.isfile(local_ffmpeg):
+        return local_ffmpeg
+    try:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and os.path.isfile(exe):
+            shutil.copy2(exe, local_ffmpeg)
+            return local_ffmpeg
+    except Exception:
+        pass
+    return None
+
+
+def indexer_dossier_phrases(dossier_phrases):
+    index = {}
+    if not os.path.isdir(dossier_phrases):
+        return index
+    racine_abs = os.path.abspath(dossier_phrases)
+    for root, _, files in os.walk(dossier_phrases):
+        if os.path.abspath(root) == racine_abs:
+            continue
+        code_dossier = os.path.basename(root).strip()
+        for fn in files:
+            if fn.lower().endswith(EXTENSIONS_OK):
+                index.setdefault(fn.lower(), []).append((os.path.join(root, fn), code_dossier))
+    return index
+
+
+def charger_codes_phrases(chemin):
+    if not os.path.isfile(chemin):
+        exemple = (
+            "# Format : code1 = code2 = code3\n"
+            "# Suivi des phrases commençant par '-'\n\n"
+            "p mlj = mljp\n"
+            "-Mettez les j'aimes pour l'artiste @\n"
+            "-Des j'aimes svp pour l'artiste @\n\n"
+            "p l mjpe\n"
+            "-L'artiste @. Mettez les j'aimes pour elle\n"
+            "-Des j'aimes svp pour l'artiste @\n\n"
+            "dj svp\n"
+            "-Des j'aimes svp pour l'artiste @\n"
+            "-En face de vous, vous avez l'artiste @. Donnez la ses j'aimes\n\n"
+            "l dl sj2\n"
+            "-L'artiste @. Donnez lui ses j'aimes 🔥\n"
+            "-Mettez les j'aimes pour l'artiste @ 🔥\n"
+        )
+        with open(chemin, "w", encoding="utf-8") as f:
+            f.write(exemple)
+        print(f"📝 '{chemin}' créé avec tes exemples de codes ! Complète-le avec tes autres codes.\n")
+
+    banque = {}
+    erreurs = []
+    codes_courants = None
+    phrases_courantes = []
+    phrase_en_cours = None
+    ignores_mod = {m.lower() for m in MODELES_A_IGNORER}
+
+    def clore_phrase():
+        nonlocal phrase_en_cours
+        if phrase_en_cours is not None:
+            txt = "\n".join(x for x in phrase_en_cours if x).strip()
+            if txt:
+                phrases_courantes.append(txt)
+        phrase_en_cours = None
+
+    def clore_bloc():
+        nonlocal codes_courants, phrases_courantes
+        clore_phrase()
+        if codes_courants is not None:
+            if not phrases_courantes:
+                erreurs.append(f"Codes phrases '{' = '.join(codes_courants)}' sans aucune phrase '-' dans '{chemin}'.")
+            else:
+                for c in codes_courants:
+                    cle = normaliser_code(c)
+                    if cle in banque:
+                        erreurs.append(f"Doublon de code phrase '{c}' dans '{chemin}'.")
+                    else:
+                        banque[cle] = list(phrases_courantes)
+                    for idx_p, ph in enumerate(phrases_courantes, start=1):
+                        if "@" not in ph:
+                            erreurs.append(f"Code '{c}' (phrase #{idx_p}) dans '{chemin}' : '@' manquant.")
+        codes_courants = None
+        phrases_courantes = []
+
+    with open(chemin, "r", encoding="utf-8-sig") as f:
+        for ligne_raw in f:
+            l = ligne_raw.strip()
+            if not l or l.startswith("#") or l.lower() in ignores_mod:
+                continue
+            if l.startswith("-"):
+                if codes_courants is None:
+                    erreurs.append(f"Phrase '{l}' trouvée avant tout code dans '{chemin}'.")
+                    continue
+                clore_phrase()
+                phrase_en_cours = [l[1:].strip()]
+            elif phrase_en_cours is not None and (l.startswith("🎶") or "@" in l):
+                phrase_en_cours.append(l)
+            else:
+                clore_bloc()
+                codes_courants = [x.strip() for x in l.split("=") if x.strip()]
+                if not codes_courants:
+                    codes_courants = None
+
+    clore_bloc()
+    return banque, erreurs
 
 
 def get_table_phrases_page(cur, page_code):
@@ -34,40 +223,124 @@ def get_table_phrases_page(cur, page_code):
     return "phrases"
 
 
-def get_infos_artiste_bd(cur, nom):
-    """Cherche l'artiste sur toutes les pages (priorité à PAGE_CODE en cas d'homonyme)."""
-    nom_clean = nom.strip()
-    art_id = re.sub(r"\s+", "-", nom_clean.lower())
-    row = cur.execute("""
-        SELECT a.id, a.page_code, COUNT(c.id)
-        FROM artistes a
-        LEFT JOIN contenus c ON c.artiste_id = a.id
-        WHERE LOWER(a.id) = ? OR LOWER(a.nom) = ? OR LOWER(a.surnom) = ?
-        GROUP BY a.id, a.page_code
-        ORDER BY (a.page_code = ?) DESC, a.rowid ASC
-        LIMIT 1
-    """, (art_id, nom_clean.lower(), nom_clean.lower(), PAGE_CODE)).fetchone()
-    if row:
-        return row[0], row[1], row[2]
-    return None, None, 0
+def indexer_artistes_bd(cur):
+    cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+    rows = cur.execute("SELECT * FROM artistes").fetchall()
+    col_idx = {name: i for i, name in enumerate(cols)}
+
+    counts_ct = dict(cur.execute("SELECT artiste_id, COUNT(*) FROM contenus GROUP BY artiste_id").fetchall())
+    index_nom = {}
+    index_ecriture = {}
+
+    for r in rows:
+        art_id = r[col_idx["id"]]
+        art_nom = r[col_idx["nom"]]
+        art_page = r[col_idx["page_code"]]
+        nb_ct = counts_ct.get(art_id, 0)
+        art_ec = str(r[col_idx["ecriture"]]) if "ecriture" in col_idx and r[col_idx["ecriture"]] else "0"
+        art_ec2 = str(r[col_idx["ecriture2"]]) if "ecriture2" in col_idx and r[col_idx["ecriture2"]] else "0"
+        art_ec3 = str(r[col_idx["ecriture3"]]) if "ecriture3" in col_idx and r[col_idx["ecriture3"]] else "0"
+
+        info = (art_id, art_nom, art_page, nb_ct, art_ec, art_ec2, art_ec3)
+
+        for c in ("id", "nom", "surnom"):
+            if c in col_idx and r[col_idx[c]]:
+                val = str(r[col_idx[c]])
+                cle = normaliser_texte(val)
+                cle_sa = enlever_accents(val).lower().strip()
+                index_nom.setdefault(cle, []).append(info)
+                if cle_sa != cle:
+                    index_nom.setdefault(cle_sa, []).append(info)
+
+        for val_e in (art_ec, art_ec2, art_ec3):
+            if val_e and val_e.strip() not in ("", "0"):
+                cle_e = normaliser_texte(val_e)
+                cle_e_sa = enlever_accents(val_e).lower().strip()
+                index_ecriture.setdefault(cle_e, []).append(info)
+                if cle_e_sa != cle_e:
+                    index_ecriture.setdefault(cle_e_sa, []).append(info)
+
+    return index_nom, index_ecriture
 
 
-def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases, lien_contenu, table_phrases):
-    if artiste_id_bd:
-        ct = cur.execute("""
-            SELECT id, COALESCE(lien_contenu, '') FROM contenus
-            WHERE artiste_id = ? AND LOWER(fichier) = LOWER(?)
-        """, (artiste_id_bd, chemin_fichier)).fetchone()
-    else:
-        ct = cur.execute("""
-            SELECT id, COALESCE(lien_contenu, '') FROM contenus
-            WHERE LOWER(fichier) = LOWER(?)
-        """, (chemin_fichier,)).fetchone()
+def trouver_artiste_bd(nom, index_nom, index_ecriture):
+    cle = normaliser_texte(nom)
+    cle_sa = enlever_accents(nom).lower().strip()
+    slug = re.sub(r"\s+", "-", cle)
+    slug_sa = re.sub(r"\s+", "-", cle_sa)
+
+    candidats = (
+        index_nom.get(cle)
+        or index_nom.get(cle_sa)
+        or index_nom.get(slug)
+        or index_nom.get(slug_sa)
+        or index_ecriture.get(cle)
+        or index_ecriture.get(cle_sa)
+    )
+    if not candidats:
+        return None, None, None, 0, "0", "0", "0"
+    tries = sorted(candidats, key=lambda x: (x[2] != PAGE_CODE,))
+    return tries[0]
+
+
+def prochain_fichier_video(nom_base, dossier, fichiers_bd_set, reserves_run):
+    propre = enlever_accents(nom_base).lower()
+    propre = re.sub(r'[^a-z0-9_-]+', "", propre.replace(" ", "-")).strip("-_")
+    if not propre:
+        propre = "video"
+
+    motif_num = re.compile(rf"^{re.escape(propre)}(\d*)\.(?:mp4|mov|avi|mkv)$", re.IGNORECASE)
+    nums_pris = set()
+
+    for chemin in set(fichiers_bd_set) | set(reserves_run):
+        bn = os.path.basename(chemin).lower()
+        m = motif_num.match(bn)
+        if m:
+            nums_pris.add(int(m.group(1)) if m.group(1) else 1)
+
+    if os.path.isdir(dossier):
+        for fn in os.listdir(dossier):
+            m = motif_num.match(fn.lower())
+            if m:
+                nums_pris.add(int(m.group(1)) if m.group(1) else 1)
+
+    n = (max(nums_pris) + 1) if nums_pris else 1
+    while True:
+        nom_f = f"{propre}{n}.mp4"
+        chemin_cand = os.path.join(dossier, nom_f)
+        if (
+            chemin_cand.lower() not in fichiers_bd_set
+            and chemin_cand.lower() not in reserves_run
+            and not os.path.isfile(chemin_cand)
+        ):
+            reserves_run.add(chemin_cand.lower())
+            return nom_f, chemin_cand
+        n += 1
+
+
+def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases, lien_contenu, table_phrases, liens_ct_bd):
+    ct = None
+    if lien_contenu:
+        cle_l = cle_lien_contenu(lien_contenu)
+        if cle_l in liens_ct_bd:
+            ct = liens_ct_bd[cle_l]
 
     if not ct:
-        return False, False, False
+        if artiste_id_bd:
+            ct = cur.execute("""
+                SELECT id, fichier, COALESCE(lien_contenu, '') FROM contenus
+                WHERE artiste_id = ? AND LOWER(fichier) = LOWER(?)
+            """, (artiste_id_bd, chemin_fichier)).fetchone()
+        else:
+            ct = cur.execute("""
+                SELECT id, fichier, COALESCE(lien_contenu, '') FROM contenus
+                WHERE LOWER(fichier) = LOWER(?)
+            """, (chemin_fichier,)).fetchone()
 
-    contenu_id, lien_bd = ct
+    if not ct:
+        return False, False, False, None
+
+    contenu_id, fichier_bd, lien_bd = ct
     lien_ajoute = False
     if lien_contenu and not lien_bd.strip():
         cur.execute("UPDATE contenus SET lien_contenu = ? WHERE id = ?", (lien_contenu, contenu_id))
@@ -79,23 +352,37 @@ def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases, lien_c
         """, (f"{contenu_id}-ph%",)).fetchall()
     }
     nouvelles_ph = [p for p in phrases if p.strip() not in phrases_bd]
-    return True, (len(nouvelles_ph) > 0), lien_ajoute
+    return True, (len(nouvelles_ph) > 0), lien_ajoute, fichier_bd
 
 
-def est_lien_contenu(url):
-    u = url.lower()
-    return any(x in u for x in ("/reel/", "/videos/", "/watch", "/photo", "/share/", "/posts/", "permalink.php", "story.php"))
+def telecharger_video_ytdlp(url, chemin_cible, ffmpeg_exe):
+    if yt_dlp is None:
+        raise RuntimeError("yt-dlp n'est pas installé (python -m pip install -U yt-dlp).")
 
+    base_sans_ext = os.path.splitext(chemin_cible)[0]
+    opts = {
+        "outtmpl": base_sans_ext + ".%(ext)s",
+        "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" if ffmpeg_exe else "best[ext=mp4]/best",
+        "noplaylist": True,
+        "overwrites": True,
+        "quiet": True,
+        "no_warnings": True,
+    }
+    if ffmpeg_exe:
+        opts["ffmpeg_location"] = os.path.dirname(ffmpeg_exe)
+        opts["merge_output_format"] = "mp4"
 
-def est_ligne_media_ou_lien_ou_phrase(ligne):
-    l_low = ligne.lower()
-    if l_low.startswith("http"):
-        return True
-    if l_low.endswith(EXTENSIONS_OK):
-        return True
-    if ligne.startswith("-"):
-        return True
-    return False
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([url])
+
+    if os.path.isfile(chemin_cible):
+        return chemin_cible
+    dossier = os.path.dirname(chemin_cible)
+    prefix = os.path.basename(base_sans_ext).lower()
+    for fn in os.listdir(dossier):
+        if os.path.splitext(fn)[0].lower() == prefix:
+            return os.path.join(dossier, fn)
+    raise RuntimeError("Fichier introuvable après téléchargement.")
 
 
 def fermer_phrase(phrase_courante, contenu_courant):
@@ -106,35 +393,107 @@ def fermer_phrase(phrase_courante, contenu_courant):
     return None
 
 
+def analyser_pv_pp_bd(
+    cur, a_pv_col, a_pp_col, artiste_id_bd, nom_effectif, nb_deja,
+    pv_demande, pp_demande, nb_nouvelles_videos,
+    alertes_plus_de_videos, alertes_plus_de_photos, alertes_plus_de_photos_videos, alertes_incoherences
+):
+    sel_pv = "COALESCE(plus_de_videos, 0)" if a_pv_col else "0"
+    sel_pp = "COALESCE(plus_de_photos, 0)" if a_pp_col else "0"
+    row = cur.execute(f"SELECT {sel_pv}, {sel_pp} FROM artistes WHERE id = ?", (artiste_id_bd,)).fetchone()
+    pv_bd, pp_bd = (int(row[0] or 0), int(row[1] or 0)) if row else (0, 0)
+
+    pv_final = pv_bd
+    pp_final = pp_bd
+    reset_pv = False
+    pv_a_cocher = False
+    pp_a_cocher = False
+
+    # --- Vérification plus_de_videos (lecture seule, sans écriture en BD) ---
+    if pv_demande == 0 and pv_bd == 1:
+        if nb_nouvelles_videos > 0:
+            pv_final = 0
+            reset_pv = True
+            alertes_incoherences.append((
+                nb_deja, nom_effectif,
+                f"[{nb_deja} contenu(s)] '{nom_effectif}' ({artiste_id_bd}) : avait plus_de_videos=1 en BD mais +{nb_nouvelles_videos} nouvelle(s) vidéo(s) trouvée(s) -> sera repassé à plus_de_videos=0 par ajouter-artistes.py !"
+            ))
+    elif pv_demande == 1:
+        if pv_bd == 1:
+            pv_final = 1
+            if nb_nouvelles_videos > 0:
+                alertes_incoherences.append((
+                    nb_deja, nom_effectif,
+                    f"[{nb_deja} contenu(s)] '{nom_effectif}' ({artiste_id_bd}) : avait déjà plus_de_videos=1 en BD mais +{nb_nouvelles_videos} nouvelle(s) vidéo(s) ajoutée(s) (gardé à 1 car '** pv' précisé)."
+                ))
+            else:
+                alertes_incoherences.append((
+                    nb_deja, nom_effectif,
+                    f"[{nb_deja} contenu(s)] '{nom_effectif}' ({artiste_id_bd}) : '** pv' indiqué alors que plus_de_videos=1 est déjà coché en BD (aucune nouvelle vidéo)."
+                ))
+        else:
+            pv_final = 1
+            pv_a_cocher = True
+
+    # --- Vérification plus_de_photos (lecture seule, sans écriture en BD) ---
+    if pp_demande == 1:
+        if pp_bd == 1:
+            pp_final = 1
+            alertes_incoherences.append((
+                nb_deja, nom_effectif,
+                f"[{nb_deja} contenu(s)] '{nom_effectif}' ({artiste_id_bd}) : '** pp' indiqué alors que plus_de_photos=1 est déjà coché en BD."
+            ))
+        else:
+            pp_final = 1
+            pp_a_cocher = True
+
+    if pv_a_cocher and pp_a_cocher:
+        alertes_plus_de_photos_videos.append((
+            nb_deja, nom_effectif,
+            f"[{nb_deja} contenu(s)] '{nom_effectif}' ({artiste_id_bd}) : plus_de_photos=1, plus_de_videos=1 -> prêt dans '{FICHIER_SORTIE}'"
+        ))
+    elif pv_a_cocher:
+        alertes_plus_de_videos.append((
+            nb_deja, nom_effectif,
+            f"[{nb_deja} contenu(s)] '{nom_effectif}' ({artiste_id_bd}) : plus_de_videos=1 -> prêt dans '{FICHIER_SORTIE}'"
+        ))
+    elif pp_a_cocher:
+        alertes_plus_de_photos.append((
+            nb_deja, nom_effectif,
+            f"[{nb_deja} contenu(s)] '{nom_effectif}' ({artiste_id_bd}) : plus_de_photos=1 -> prêt dans '{FICHIER_SORTIE}'"
+        ))
+
+    return pv_final, pp_final, reset_pv, pv_a_cocher, pp_a_cocher
+
+
+# ===================== INITIALISATION =====================
+banque_codes, erreurs_codes = charger_codes_phrases(FICHIER_CODES_PHRASES)
+index_dossier_phrases = indexer_dossier_phrases(DOSSIER_PHRASES)
+
 try:
     with open(fichier_source, "r", encoding="utf-8-sig") as f:
         texte_brut = f.read()
 except FileNotFoundError:
     raise SystemExit(f"❌ Fichier introuvable : '{fichier_source}'")
 
-# Ignore les lignes modèles (1.mp4, 2.mp4, 3.mp4...)
 ignores_set = {m.lower() for m in MODELES_A_IGNORER}
 texte_brut = "\n".join(
     l for l in texte_brut.splitlines()
     if l.strip().lower() not in ignores_set
 )
 
-# Ignore les résumés en haut du fichier (📊, 🔍, 📋, - Artistes avec...)
 texte_brut = re.sub(r"(?m)^[ \t]*(?:📊|🔍|📋).*$", "", texte_brut)
 texte_brut = re.sub(r"(?m)^[ \t]*-[ \t]*Artistes avec .*:[ \t]*\d+[ \t]*$", "", texte_brut)
 
-# Accepte le format du bilan : [1 contenu(s)]  nom (ancien | id: x | surnom: y)
 MOTIF_ENTETE_BILAN = re.compile(
     r"(?m)^[ \t]*\[\d+\s*contenu\(s\)\][ \t]*(.+?)[ \t]*\((?:ancien|nouveau)[ \t]*\|.*\)[ \t]*$"
 )
 texte_brut = MOTIF_ENTETE_BILAN.sub(r"**\n\1", texte_brut)
 
-# Accepte le format sans photo : - bs officiel (id: bs-officiel | surnom: bs officiel)
 MOTIF_ENTETE_ID_SURNOM = re.compile(
     r"(?m)^[ \t]*-?[ \t]*(.+?)[ \t]*\([ \t]*(?:(?:ancien|nouveau)[ \t]*\|[ \t]*)?id[ \t]*:[^|\n]+\|[ \t]*surnom[ \t]*:[^\n)]*\)[ \t]*$"
 )
 texte_brut = MOTIF_ENTETE_ID_SURNOM.sub(r"**\n\1", texte_brut)
-
 
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()
@@ -142,146 +501,282 @@ cur = conn.cursor()
 table_phrases_defaut = get_table_phrases_page(cur, PAGE_CODE)
 if not cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_phrases_defaut,)).fetchone():
     conn.close()
-    raise SystemExit(f"❌ La table '{table_phrases_defaut}' (pour '{PAGE_CODE}') n'existe pas dans bm.db. Lance d'abord creer-tables-langues.py.")
+    raise SystemExit(f"❌ La table '{table_phrases_defaut}' (pour '{PAGE_CODE}') n'existe pas dans bm.db.")
 
-print(f"📄 Fichier : {fichier_source} | Page par défaut (si nouveau) : {PAGE_CODE} ({table_phrases_defaut})\n")
-
-# Crée la colonne lien_contenu dans contenus si absente
 cols_contenus = [c[1] for c in cur.execute("PRAGMA table_info(contenus)").fetchall()]
 if "lien_contenu" not in cols_contenus:
     cur.execute("ALTER TABLE contenus ADD COLUMN lien_contenu TEXT DEFAULT ''")
     conn.commit()
-    print("🧱 Colonne 'lien_contenu' ajoutée à la table contenus.\n")
 
-entrees_finales = []
-bilans_artistes = []
+cols_artistes = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+a_pv_col = "plus_de_videos" in cols_artistes
+a_pp_col = "plus_de_photos" in cols_artistes
 
-alertes_incoherences = []
-alertes_absents = []
-alertes_sans_phrase = []
+os.makedirs(DOSSIER_NOUVEAUX, exist_ok=True)
+index_nom_bd, index_ecriture_bd = indexer_artistes_bd(cur)
+
+fichiers_bd_set = set()
+liens_ct_bd = {}
+for cid, cfichier, clien in cur.execute("SELECT id, fichier, COALESCE(lien_contenu, '') FROM contenus").fetchall():
+    if cfichier:
+        fichiers_bd_set.add(cfichier.lower())
+    if clien:
+        liens_ct_bd[cle_lien_contenu(clien)] = (cid, cfichier, clien)
+
+cache_dl = {}
+if os.path.isfile(CACHE_TELECHARGEMENTS):
+    try:
+        with open(CACHE_TELECHARGEMENTS, "r", encoding="utf-8") as f:
+            cache_dl = json.load(f)
+    except Exception:
+        cache_dl = {}
+
+print(f"📄 Fichier : {fichier_source} | Page par défaut (si nouveau) : {PAGE_CODE} ({table_phrases_defaut})")
+print(f"📚 Codes phrases : {FICHIER_CODES_PHRASES} | Dossier phrases : {DOSSIER_PHRASES} ({len(index_dossier_phrases)} fichier(s) indexé(s))\n")
+
+MOTIF_SEPARATEUR = re.compile(r"(?m)^[ \t]*\*\*([ \t]+[^\r\n]*)?[ \t]*$")
+matches_sep = list(MOTIF_SEPARATEUR.finditer(texte_brut))
+sections_avec_flags = []
+if matches_sep:
+    avant = texte_brut[:matches_sep[0].start()]
+    if avant.strip():
+        sections_avec_flags.append((True, "", avant))
+    for i_m, m in enumerate(matches_sep):
+        flags_str = (m.group(1) or "").strip()
+        fin = matches_sep[i_m + 1].start() if (i_m + 1) < len(matches_sep) else len(texte_brut)
+        sections_avec_flags.append((False, flags_str, texte_brut[m.end():fin]))
+elif texte_brut.strip():
+    sections_avec_flags.append((True, "", texte_brut))
+
+blocs_valides = []
+maj_sans_video = []
+alertes_incoherences = [(0, "", err) for err in erreurs_codes]
+alertes_nouveaux_sans_lien = []
+alertes_codes_inconnus = []
 alertes_sans_video = []
-alertes_deja_enregistres = []
+alertes_sans_phrase = []
+alertes_conflits_ecriture = []
+alertes_ecritures_nouvelles = []
+alertes_plus_de_videos = []
+alertes_plus_de_photos = []
+alertes_plus_de_photos_videos = []
+reserves_noms_run = set()
+liens_reels_vus_run = {}
 
-premiere_ligne = next((l.strip() for l in texte_brut.splitlines() if l.strip()), "")
-debut_sans_etoiles = (premiere_ligne != "**")
-
-sections = re.split(r"(?m)^\s*\*\*\s*$", texte_brut)
-
-for idx, sec in enumerate(sections):
+# ===================== PHASE 1 : ANALYSE & VALIDATION =====================
+for idx, (est_debut_sans_etoiles, flags_str, sec) in enumerate(sections_avec_flags):
     lignes = [l.strip() for l in sec.splitlines() if l.strip()]
     if not lignes:
         continue
 
-    if idx == 0 and debut_sans_etoiles:
+    if est_debut_sans_etoiles:
         nom_suspect = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
-        a_des_phrases = any(l.startswith("-") and l[1:].strip() for l in lignes[1:])
-        statut_ph = "a des phrases (-)" if a_des_phrases else "n'a AUCUNE phrase (-)"
-        _, _, nb_deja = get_infos_artiste_bd(cur, nom_suspect)
+        _, _, _, nb_deja, *_ = trouver_artiste_bd(nom_suspect, index_nom_bd, index_ecriture_bd)
         alertes_incoherences.append((
             nb_deja, nom_suspect,
-            f"[{nb_deja} contenu(s)] '{nom_suspect}' : '**' manquant au début -> il {statut_ph}, rien enregistré."
+            f"'{nom_suspect}' : '**' manquant au début, bloc ignoré."
         ))
         continue
+
+    plus_de_videos, plus_de_photos = extraire_flags_etoiles(flags_str)
 
     if est_ligne_media_ou_lien_ou_phrase(lignes[0]):
-        a_des_phrases = any(l.startswith("-") and l[1:].strip() for l in lignes)
-        statut_ph = "contient des phrases (-)" if a_des_phrases else "ne contient AUCUNE phrase (-)"
         alertes_incoherences.append((
             -1, "",
-            f"SECTION #{idx} : nom d'artiste manquant après '**' (trouvé '{lignes[0]}', {statut_ph})."
+            f"SECTION #{idx} : nom d'artiste manquant après '**' (trouvé '{lignes[0]}')."
         ))
         continue
 
-    # Détection de la ligne 'ecriture' juste au-dessus du nom
-    if len(lignes) >= 2 and not est_ligne_media_ou_lien_ou_phrase(lignes[1]):
-        ecriture = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
-        nom = re.sub(r"\s*--+\s*$", "", lignes[1]).strip()
-        index_debut_contenu = 2
-    else:
-        ecriture = "0"
-        nom = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
-        index_debut_contenu = 1
+    entete = []
+    pos = 0
+    while pos < len(lignes) and not est_ligne_media_ou_lien_ou_phrase(lignes[pos]):
+        entete.append(re.sub(r"\s*--+\s*$", "", lignes[pos]).strip())
+        pos += 1
 
-    artiste_id_bd, page_bd, nb_deja = get_infos_artiste_bd(cur, nom)
+    premier_media = lignes[pos] if pos < len(lignes) else ""
+    code_initial_avant_reel = None
+
+    if premier_media.lower().startswith("http") and est_lien_contenu(premier_media):
+        if len(entete) < 2:
+            alertes_incoherences.append((
+                -1, entete[0] if entete else "",
+                f"'{entete[0] if entete else '?'}' : code phrase ou nom manquant avant le lien vidéo '{premier_media}'."
+            ))
+            continue
+        code_initial_avant_reel = entete[-1]
+        entete = entete[:-1]
+
+    if len(entete) >= 3:
+        alertes_incoherences.append((
+            -1, entete[0],
+            f"'{entete[0]}' : trop de lignes ({entete}) avant '{premier_media}' "
+            f"(si '{entete[-1]}' est un code phrase, '{premier_media}' est un lien de profil, pas un lien vidéo /reel/ !)."
+        ))
+        continue
+
+    # Lecture du nom et de l'écriture
+    if len(entete) == 2:
+        ecriture_brute = entete[0].strip()
+        nom_lu = entete[1].strip()
+        nom_nettoye = enlever_accents(nom_lu).lower().strip()
+        ecriture = ecriture_brute
+    else:
+        nom_lu = entete[0].strip()
+        nom_nettoye = enlever_accents(nom_lu).lower().strip()
+        if nom_lu != nom_nettoye:
+            ecriture = nom_lu
+        else:
+            ecriture = "0"
+
+    nom_final = nom_nettoye
+
+    # Recherche en BD
+    artiste_id_bd, nom_bd, page_bd, nb_deja, art_ec_bd, art_ec2_bd, art_ec3_bd = trouver_artiste_bd(
+        nom_final, index_nom_bd, index_ecriture_bd
+    )
+    nom_effectif = nom_bd if nom_bd else nom_final
     page_effective = page_bd if page_bd else PAGE_CODE
     table_phrases_art = get_table_phrases_page(cur, page_effective)
+
     if not cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_phrases_art,)).fetchone():
         conn.close()
-        raise SystemExit(f"❌ La table '{table_phrases_art}' (pour '{page_effective}') n'existe pas dans bm.db. Lance d'abord creer-tables-langues.py.")
+        raise SystemExit(f"❌ La table '{table_phrases_art}' (pour '{page_effective}') n'existe pas dans bm.db.")
+
+    # 🛡️ SÉCURITÉ INTELLIGENTE SUR L'ÉCRITURE POUR LES ARTISTES EXISTANTS
+    if artiste_id_bd is not None and ecriture != "0":
+        ecritures_actuelles_bd = [
+            x.strip() for x in (art_ec_bd, art_ec2_bd, art_ec3_bd)
+            if x and x.strip() not in ("", "0")
+        ]
+        norm_nouvelle = normaliser_texte(ecriture)
+        deja_dans_bd = any(normaliser_texte(x) == norm_nouvelle for x in ecritures_actuelles_bd)
+
+        if not deja_dans_bd:
+            # Cas A : L'artiste n'avait AUCUNE écriture en BD -> on l'ajoute !
+            if not ecritures_actuelles_bd:
+                # Vérifie si cette écriture n'est pas déjà prise par un AUTRE artiste
+                pris_par_autre = [
+                    r for r in index_ecriture_bd.get(norm_nouvelle, [])
+                    if r[0] != artiste_id_bd
+                ]
+                if pris_par_autre:
+                    autre_nom = pris_par_autre[0][1]
+                    alertes_conflits_ecriture.append((
+                        nb_deja, nom_effectif,
+                        f"'{nom_effectif}' : l'écriture proposée '{ecriture}' appartient déjà à '{autre_nom}' en BD ! Rien n'est modifié."
+                    ))
+                    ecriture = "0"
+                else:
+                    alertes_ecritures_nouvelles.append((
+                        nb_deja, nom_effectif,
+                        f"'{nom_effectif}' ({artiste_id_bd}) : n'avait pas d'écriture en BD -> nouvelle écriture enregistrée : '{ecriture}'"
+                    ))
+            # Cas B : L'artiste a déjà une écriture différente en BD -> CONFLIT, ON NE TOUCHE PAS !
+            else:
+                alertes_conflits_ecriture.append((
+                    nb_deja, nom_effectif,
+                    f"'{nom_effectif}' ({artiste_id_bd}) a déjà l'écriture '{ecritures_actuelles_bd[0]}' en BD vs '{ecriture}' dans le fichier. Par sécurité, rien n'est écrasé !"
+                ))
+                ecriture = "0"  # Bloque le remplacement par sécurité
 
     lien_fb = ""
     contenu_courant = None
     phrase_courante = None
+    code_en_attente = code_initial_avant_reel
     contenus_artiste = []
     incoherence_detectee = None
-    phrases_orphelines = False
 
-    reste_lignes = lignes[index_debut_contenu:]
+    reste_lignes = lignes[pos:]
     for i_rel, l in enumerate(reste_lignes):
         l_low = l.lower()
-        suite = reste_lignes[i_rel + 1] if (i_rel + 1) < len(reste_lignes) else ""
 
         if l_low.startswith("http"):
             phrase_courante = fermer_phrase(phrase_courante, contenu_courant)
-            if contenu_courant is None:
-                if not lien_fb:
-                    lien_fb = l
-            else:
-                if est_lien_contenu(l):
-                    if not contenu_courant["lien_contenu"]:
-                        contenu_courant["lien_contenu"] = l
+
+            if est_lien_contenu(l):
+                if code_en_attente is not None:
+                    if contenu_courant is not None:
+                        contenus_artiste.append(contenu_courant)
+                    cle_code = normaliser_code(code_en_attente)
+                    phrases_du_code = banque_codes.get(cle_code)
+                    if not phrases_du_code:
+                        alertes_codes_inconnus.append((
+                            nb_deja, nom_effectif,
+                            f"'{nom_effectif}' : code phrase inconnu '{code_en_attente}' (absent de '{FICHIER_CODES_PHRASES}')."
+                        ))
+                        phrases_du_code = []
+                    contenu_courant = {
+                        "mode": "auto_code",
+                        "code": code_en_attente,
+                        "nom_fichier": "",
+                        "fichier": "",
+                        "fichier_source_phrases": "",
+                        "phrases": list(phrases_du_code),
+                        "lien_contenu": l,
+                    }
+                    code_en_attente = None
+                elif contenu_courant is not None and not contenu_courant["lien_contenu"]:
+                    contenu_courant["lien_contenu"] = l
                 else:
-                    incoherence_detectee = (
-                        f"nouveau lien de profil '{l}' trouvé après une vidéo (oubli probable de '**' avant un nouvel artiste)"
-                    )
+                    incoherence_detectee = f"lien vidéo '{l}' sans code de phrase ni fichier .mp4 au-dessus"
+                    break
+            else:
+                if code_en_attente is not None:
+                    incoherence_detectee = f"code phrase '{code_en_attente}' suivi d'un lien de PROFIL '{l}' (pas un lien vidéo /reel/)"
+                    break
+                if contenu_courant is None:
+                    if not lien_fb:
+                        lien_fb = l
+                else:
+                    incoherence_detectee = f"nouveau lien de profil '{l}' après une vidéo (oubli probable de '**')"
                     break
 
         elif l_low.endswith(EXTENSIONS_OK):
+            if code_en_attente is not None:
+                incoherence_detectee = f"ligne '{code_en_attente}' inattendue avant '{l}'"
+                break
             phrase_courante = fermer_phrase(phrase_courante, contenu_courant)
             if contenu_courant is not None:
                 contenus_artiste.append(contenu_courant)
             contenu_courant = {
+                "mode": "manuel",
+                "code": "",
                 "nom_fichier": l,
                 "fichier": os.path.join(DOSSIER_NOUVEAUX, l),
+                "fichier_source_phrases": "",
                 "phrases": [],
                 "lien_contenu": "",
             }
 
         elif l.startswith("-"):
-            if contenu_courant is None:
-                phrases_orphelines = True
-                incoherence_detectee = f"phrase '{l}' trouvée AVANT toute vidéo .mp4"
+            if code_en_attente is not None or contenu_courant is None:
+                incoherence_detectee = f"phrase '{l}' trouvée avant toute vidéo"
                 break
             phrase_courante = fermer_phrase(phrase_courante, contenu_courant)
             phrase_courante = [l[1:].strip()]
 
         else:
-            if phrase_courante is not None:
-                suite_low = suite.lower()
-                est_suite_profil = suite_low.startswith("http") and not est_lien_contenu(suite)
-                est_suite_media_suspect = suite_low.endswith(EXTENSIONS_OK) and ("@" not in l) and (not l.startswith("🎶"))
-                if est_suite_profil or est_suite_media_suspect:
-                    a_des_phrases_apres = any(x.startswith("-") and x[1:].strip() for x in reste_lignes[i_rel:])
-                    statut_ph = "a des phrases (-)" if a_des_phrases_apres else "n'a AUCUNE phrase (-)"
-                    incoherence_detectee = (
-                        f"ligne suspecte '{l}' suivie de '{suite}' (oubli probable de '**' avant un nouvel artiste, qui {statut_ph})"
-                    )
+            suite = reste_lignes[i_rel + 1] if (i_rel + 1) < len(reste_lignes) else ""
+            if suite.lower().startswith("http"):
+                phrase_courante = fermer_phrase(phrase_courante, contenu_courant)
+                if est_lien_contenu(suite):
+                    code_en_attente = l
+                else:
+                    incoherence_detectee = f"code '{l}' suivi d'un lien de PROFIL '{suite}' (au lieu d'un lien vidéo /reel/)"
                     break
+            elif phrase_courante is not None:
                 phrase_courante.append(l)
             else:
-                a_des_phrases_apres = any(x.startswith("-") and x[1:].strip() for x in reste_lignes[i_rel:])
-                statut_ph = "a des phrases (-)" if a_des_phrases_apres else "n'a AUCUNE phrase (-)"
-                incoherence_detectee = (
-                    f"ligne non reconnue '{l}' (oubli probable de '**' avant un nouvel artiste, qui {statut_ph})"
-                )
+                incoherence_detectee = f"ligne non reconnue '{l}' (oubli probable de '**' ou lien manquant en dessous)"
                 break
 
+    if code_en_attente is not None and not incoherence_detectee:
+        incoherence_detectee = f"code phrase '{code_en_attente}' sans lien vidéo en dessous"
+
     if incoherence_detectee:
-        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in reste_lignes) or phrases_orphelines
-        statut_global = "a des phrases (-)" if a_des_phrases_bloc else "n'a AUCUNE phrase (-)"
         alertes_incoherences.append((
-            nb_deja, nom,
-            f"[{nb_deja} contenu(s)] '{nom}' : {incoherence_detectee} -> ce bloc {statut_global}, rien enregistré."
+            nb_deja, nom_effectif,
+            f"[{nb_deja} contenu(s)] '{nom_effectif}' : {incoherence_detectee} -> bloc ignoré."
         ))
         continue
 
@@ -289,33 +784,212 @@ for idx, sec in enumerate(sections):
     if contenu_courant is not None:
         contenus_artiste.append(contenu_courant)
 
-    if not contenus_artiste:
-        a_des_phrases_bloc = any(l.startswith("-") and l[1:].strip() for l in reste_lignes)
-        statut_global = "a des phrases (-)" if a_des_phrases_bloc else "n'a AUCUNE phrase (-)"
-        alertes_sans_video.append((
-            nb_deja, nom,
-            f"[{nb_deja} contenu(s)] '{nom}' : aucune vidéo (.mp4/.jpg) trouvée ({statut_global})."
+    if artiste_id_bd is None and not lien_fb:
+        alertes_nouveaux_sans_lien.append((
+            0, nom_effectif,
+            f"'{nom_effectif}' : NOUVEL artiste sans lien de page Facebook -> NON enregistré."
         ))
         continue
 
-    videos_valides = 0
-    for ct in contenus_artiste:
-        if not os.path.isfile(ct["fichier"]):
-            alertes_absents.append((
-                nb_deja, nom,
-                f"[{nb_deja} contenu(s)] '{nom}' : fichier '{ct['nom_fichier']}' absent dans le dossier 'nouveaux'."
+    if not contenus_artiste:
+        if artiste_id_bd is not None and (plus_de_videos == 1 or plus_de_photos == 1):
+            pv_f, pp_f, _, pv_coch, pp_coch = analyser_pv_pp_bd(
+                cur, a_pv_col, a_pp_col, artiste_id_bd, nom_effectif, nb_deja,
+                plus_de_videos, plus_de_photos, 0,
+                alertes_plus_de_videos, alertes_plus_de_photos, alertes_plus_de_photos_videos, alertes_incoherences
+            )
+            if pv_coch or pp_coch:
+                maj_sans_video.append({
+                    "artiste_id": artiste_id_bd,
+                    "nom": nom_effectif,
+                    "plus_de_videos": pv_f,
+                    "plus_de_photos": pp_f,
+                })
+        else:
+            alertes_sans_video.append((
+                nb_deja, nom_effectif,
+                f"[{nb_deja} contenu(s)] '{nom_effectif}' : aucune vidéo trouvée."
             ))
+        continue
+
+    if artiste_id_bd is None:
+        if plus_de_videos == 1 and plus_de_photos == 1:
+            alertes_plus_de_photos_videos.append((
+                0, nom_effectif,
+                f"'{nom_effectif}' (nouveau) : plus_de_photos=1, plus_de_videos=1 -> prêt dans '{FICHIER_SORTIE}'"
+            ))
+        elif plus_de_videos == 1:
+            alertes_plus_de_videos.append((
+                0, nom_effectif,
+                f"'{nom_effectif}' (nouveau) : plus_de_videos=1 -> prêt dans '{FICHIER_SORTIE}'"
+            ))
+        elif plus_de_photos == 1:
+            alertes_plus_de_photos.append((
+                0, nom_effectif,
+                f"'{nom_effectif}' (nouveau) : plus_de_photos=1 -> prêt dans '{FICHIER_SORTIE}'"
+            ))
+
+    blocs_valides.append({
+        "nom": nom_effectif,
+        "nom_lu": nom_lu,
+        "artiste_id_bd": artiste_id_bd,
+        "page_effective": page_effective,
+        "table_phrases_art": table_phrases_art,
+        "nb_deja": nb_deja,
+        "ecriture": ecriture,
+        "lien_fb": lien_fb,
+        "plus_de_videos": plus_de_videos,
+        "plus_de_photos": plus_de_photos,
+        "contenus": contenus_artiste,
+    })
+
+# ===================== PHASE 2 : NOMS VIDÉOS, BD & TÉLÉCHARGEMENTS =====================
+entrees_finales = []
+artistes_nouveaux = []
+artistes_existants = []
+alertes_deja_enregistres = []
+alertes_absents = []
+alertes_echecs_dl = []
+
+ffmpeg_exe = trouver_ffmpeg() if TELECHARGER_VIDEOS == 1 else None
+nb_dl_effectues = 0
+nb_a_deplacer_phrases = 0
+
+for bloc in blocs_valides:
+    nom = bloc["nom"]
+    artiste_id_bd = bloc["artiste_id_bd"]
+    page_effective = bloc["page_effective"]
+    table_phrases_art = bloc["table_phrases_art"]
+    nb_deja = bloc["nb_deja"]
+
+    videos_valides = 0
+    nb_nouvelles_videos = 0
+    codes_utilises = []
+    entrees_bloc = []
+
+    for ct in bloc["contenus"]:
+        # Dernière option (mode manuel sans phrases '-') : recherche dans DOSSIER_PHRASES\<code_phrase>\<fichier>
+        if ct["mode"] == "manuel" and not ct["phrases"]:
+            correspondances = index_dossier_phrases.get(ct["nom_fichier"].lower(), [])
+            if len(correspondances) > 1:
+                dossiers_trouves = ", ".join(d for _, d in correspondances)
+                alertes_incoherences.append((
+                    nb_deja, nom,
+                    f"[{nb_deja} contenu(s)] '{nom}' : '{ct['nom_fichier']}' trouvée dans plusieurs dossiers de 'phrases' ({dossiers_trouves}) -> ignorée."
+                ))
+                continue
+            elif len(correspondances) == 1:
+                chemin_phrases, code_dossier = correspondances[0]
+                ct["code"] = code_dossier
+                phrases_du_code = banque_codes.get(normaliser_code(code_dossier))
+                if not phrases_du_code:
+                    alertes_codes_inconnus.append((
+                        nb_deja, nom,
+                        f"'{nom}' ({ct['nom_fichier']}) : dossier phrase inconnu '{code_dossier}' (absent de '{FICHIER_CODES_PHRASES}')."
+                    ))
+                    continue
+                ct["phrases"] = list(phrases_du_code)
+                ct["fichier_source_phrases"] = chemin_phrases
+                if not os.path.isfile(ct["fichier"]):
+                    nb_a_deplacer_phrases += 1
 
         if not ct["phrases"]:
-            alertes_sans_phrase.append((
-                nb_deja, nom,
-                f"[{nb_deja} contenu(s)] '{nom}' : vidéo '{ct['nom_fichier']}' ignorée (AUCUNE phrase '-' sous elle)."
-            ))
+            if ct["mode"] == "manuel":
+                telechargee_sans_phrase = False
+                if not os.path.isfile(ct["fichier"]):
+                    if TELECHARGER_VIDEOS == 1 and ct["lien_contenu"]:
+                        if nb_dl_effectues > 0 and PAUSE_TELECHARGEMENT > 0:
+                            time.sleep(PAUSE_TELECHARGEMENT)
+                        print(f"⬇️ Téléchargement (oubliée) : {nom} -> {ct['nom_fichier']} ...")
+                        try:
+                            chemin_reel = telecharger_video_ytdlp(ct["lien_contenu"], ct["fichier"], ffmpeg_exe)
+                            ct["fichier"] = chemin_reel
+                            ct["nom_fichier"] = os.path.basename(chemin_reel)
+                            cache_dl[cle_lien_contenu(ct["lien_contenu"])] = chemin_reel
+                            nb_dl_effectues += 1
+                            telechargee_sans_phrase = True
+                            taille_mo = os.path.getsize(chemin_reel) / (1024 * 1024)
+                            print(f"   ✅ Téléchargée dans 'nouveaux' ({taille_mo:.2f} Mo)")
+                        except Exception as e_dl:
+                            alertes_echecs_dl.append((
+                                nb_deja, nom,
+                                f"'{nom}' ({ct['nom_fichier']}) : échec téléchargement ({ct['lien_contenu']}) -> {e_dl}"
+                            ))
+                            print(f"   ❌ Échec téléchargement : {e_dl}")
+                    else:
+                        alertes_absents.append((
+                            nb_deja, nom,
+                            f"[{nb_deja} contenu(s)] '{nom}' : fichier '{ct['nom_fichier']}' absent dans 'phrases' et 'nouveaux'."
+                        ))
+
+                if telechargee_sans_phrase:
+                    alertes_sans_phrase.append((
+                        nb_deja, nom,
+                        f"[{nb_deja} contenu(s)] '{nom}' : '{ct['nom_fichier']}' téléchargée dans 'nouveaux', mais ignorée car AUCUNE phrase '-' et absente de 'phrases'."
+                    ))
+                else:
+                    alertes_sans_phrase.append((
+                        nb_deja, nom,
+                        f"[{nb_deja} contenu(s)] '{nom}' : vidéo '{ct['nom_fichier']}' ignorée (AUCUNE phrase '-' et absente de 'phrases')."
+                    ))
             continue
 
-        deja_en_bd, a_nouvelles_phrases, lien_ajoute = verifier_deja_enregistre(
-            cur, artiste_id_bd, ct["fichier"], ct["phrases"], ct["lien_contenu"], table_phrases_art
+        if ct["lien_contenu"]:
+            cle_l = cle_lien_contenu(ct["lien_contenu"])
+            if cle_l in liens_reels_vus_run:
+                alertes_incoherences.append((
+                    nb_deja, nom,
+                    f"Lien vidéo en double dans le fichier : '{ct['lien_contenu']}' ({liens_ct_bd.get(cle_l, (None, liens_reels_vus_run[cle_l]))[1]} et '{nom}')."
+                ))
+                continue
+            liens_reels_vus_run[cle_l] = nom
+
+        deja_en_bd, a_nouvelles_phrases, lien_ajoute, fichier_existant_bd = verifier_deja_enregistre(
+            cur, artiste_id_bd, ct["fichier"], ct["phrases"], ct["lien_contenu"], table_phrases_art, liens_ct_bd
         )
+
+        if ct["mode"] == "auto_code":
+            if deja_en_bd and fichier_existant_bd:
+                ct["fichier"] = fichier_existant_bd
+                ct["nom_fichier"] = os.path.basename(fichier_existant_bd)
+            else:
+                cle_l = cle_lien_contenu(ct["lien_contenu"])
+                cached = cache_dl.get(cle_l, "")
+                if cached and os.path.isfile(cached) and cached.lower() not in fichiers_bd_set:
+                    ct["fichier"] = cached
+                    ct["nom_fichier"] = os.path.basename(cached)
+                    reserves_noms_run.add(cached.lower())
+                else:
+                    nom_f, chemin_f = prochain_fichier_video(nom, DOSSIER_NOUVEAUX, fichiers_bd_set, reserves_noms_run)
+                    ct["nom_fichier"] = nom_f
+                    ct["fichier"] = chemin_f
+
+        presente_en_phrases = bool(ct.get("fichier_source_phrases") and os.path.isfile(ct["fichier_source_phrases"]))
+        if not os.path.isfile(ct["fichier"]) and not presente_en_phrases:
+            if TELECHARGER_VIDEOS == 1 and ct["lien_contenu"]:
+                if nb_dl_effectues > 0 and PAUSE_TELECHARGEMENT > 0:
+                    time.sleep(PAUSE_TELECHARGEMENT)
+                print(f"⬇️ Téléchargement : {nom} -> {ct['nom_fichier']} ...")
+                try:
+                    chemin_reel = telecharger_video_ytdlp(ct["lien_contenu"], ct["fichier"], ffmpeg_exe)
+                    ct["fichier"] = chemin_reel
+                    ct["nom_fichier"] = os.path.basename(chemin_reel)
+                    cache_dl[cle_lien_contenu(ct["lien_contenu"])] = chemin_reel
+                    nb_dl_effectues += 1
+                    taille_mo = os.path.getsize(chemin_reel) / (1024 * 1024)
+                    print(f"   ✅ Téléchargé ({taille_mo:.2f} Mo)")
+                except Exception as e_dl:
+                    alertes_echecs_dl.append((
+                        nb_deja, nom,
+                        f"'{nom}' ({ct['nom_fichier']}) : échec téléchargement ({ct['lien_contenu']}) -> {e_dl}"
+                    ))
+                    print(f"   ❌ Échec téléchargement : {e_dl}")
+                    continue
+            else:
+                alertes_absents.append((
+                    nb_deja, nom,
+                    f"[{nb_deja} contenu(s)] '{nom}' : fichier '{ct['nom_fichier']}' absent dans 'nouveaux'."
+                ))
 
         if deja_en_bd:
             details = []
@@ -328,30 +1002,73 @@ for idx, sec in enumerate(sections):
                 nb_deja, nom,
                 f"[{nb_deja} contenu(s) au total en BD] '{nom}' ({page_effective} -> {table_phrases_art}) : '{ct['nom_fichier']}' existe déjà en BD{suffixe}."
             ))
+        else:
+            nb_nouvelles_videos += 1
 
-        entrees_finales.append({
+        entrees_bloc.append({
             "nom": nom,
-            "ecriture": ecriture,
-            "lien_fb": lien_fb,
+            "ecriture": bloc["ecriture"],
+            "lien_fb": bloc["lien_fb"],
             "fichier": ct["fichier"],
+            "fichier_source_phrases": ct.get("fichier_source_phrases", ""),
             "lien_contenu": ct["lien_contenu"],
+            "plus_de_videos": bloc["plus_de_videos"],
+            "plus_de_photos": bloc["plus_de_photos"],
             "phrases": ct["phrases"],
         })
+        if ct["code"]:
+            codes_utilises.append(ct["code"])
         videos_valides += 1
 
-    tag_ecriture = f" [écriture: {ecriture}]" if ecriture != "0" else ""
-    tag_page = f" [{page_effective} -> {table_phrases_art}]"
-    bilans_artistes.append((
-        nb_deja, nom,
-        f"👤 [{nb_deja} contenu(s) en BD] {nom}{tag_ecriture}{tag_page} -> +{videos_valides} vidéo(s) prête(s) à ajouter"
-    ))
+    pv_final = bloc["plus_de_videos"]
+    pp_final = bloc["plus_de_photos"]
+    reset_pv = False
+
+    if artiste_id_bd is not None:
+        pv_final, pp_final, reset_pv, pv_coch, pp_coch = analyser_pv_pp_bd(
+            cur, a_pv_col, a_pp_col, artiste_id_bd, nom, nb_deja,
+            bloc["plus_de_videos"], bloc["plus_de_photos"], nb_nouvelles_videos,
+            alertes_plus_de_videos, alertes_plus_de_photos, alertes_plus_de_photos_videos, alertes_incoherences
+        )
+        for item in entrees_bloc:
+            item["plus_de_videos"] = pv_final
+            item["plus_de_photos"] = pp_final
+
+        if videos_valides == 0 and (pv_coch or pp_coch):
+            maj_sans_video.append({
+                "artiste_id": artiste_id_bd,
+                "nom": nom,
+                "plus_de_videos": pv_final,
+                "plus_de_photos": pp_final,
+            })
+
+    entrees_finales.extend(entrees_bloc)
+
+    if videos_valides > 0 or not bloc["contenus"]:
+        tag_ecriture = f" [écriture: {bloc['ecriture']}]" if bloc["ecriture"] != "0" else ""
+        tags_flags = []
+        if reset_pv:
+            tags_flags.append("pv=1->0")
+        elif pv_final == 1:
+            tags_flags.append("pv=1")
+        if pp_final == 1:
+            tags_flags.append("pp=1")
+        tag_pvpp = f" [{', '.join(tags_flags)}]" if tags_flags else ""
+        tag_page = f" [{page_effective} -> {table_phrases_art}]"
+        tag_codes = f" (codes : {', '.join(codes_utilises)})" if codes_utilises else ""
+        ligne_info = f"  - {nom}{tag_ecriture}{tag_pvpp}{tag_page} -> +{videos_valides} vidéo(s) prête(s){tag_codes}"
+
+        if nb_deja > 0:
+            artistes_existants.append((nom, nb_deja, page_effective, f"  - [{nb_deja} contenu(s) en BD] {nom}{tag_ecriture}{tag_pvpp}{tag_page} -> +{videos_valides} vidéo(s) prête(s){tag_codes}"))
+        else:
+            artistes_nouveaux.append((nom, ligne_info))
+
+if nb_dl_effectues > 0:
+    with open(CACHE_TELECHARGEMENTS, "w", encoding="utf-8") as f:
+        json.dump(cache_dl, f, ensure_ascii=False, indent=2)
 
 conn.commit()
 conn.close()
-
-bilans_artistes.sort(key=lambda x: (x[0], x[1].lower()))
-for _, _, ligne_bilan in bilans_artistes:
-    print(ligne_bilan)
 
 lignes_py = [
     f'PAGE_CODE = "{PAGE_CODE}"\n',
@@ -364,10 +1081,24 @@ for item in entrees_finales:
     lignes_py.append(f'        "ecriture": {json.dumps(item["ecriture"], ensure_ascii=False)},')
     lignes_py.append(f'        "lien_fb": {json.dumps(item["lien_fb"], ensure_ascii=False)},')
     lignes_py.append(f'        "fichier": r"{item["fichier"]}",')
+    if item["fichier_source_phrases"]:
+        lignes_py.append(f'        "fichier_source_phrases": r"{item["fichier_source_phrases"]}",')
     lignes_py.append(f'        "lien_contenu": {json.dumps(item["lien_contenu"], ensure_ascii=False)},')
+    lignes_py.append(f'        "plus_de_videos": {item["plus_de_videos"]},')
+    lignes_py.append(f'        "plus_de_photos": {item["plus_de_photos"]},')
     lignes_py.append(f'        "phrases": {json.dumps(item["phrases"], ensure_ascii=False)}')
     lignes_py.append("    },")
 
+lignes_py.append("]\n")
+
+lignes_py.append("maj_sans_video = [")
+for item in maj_sans_video:
+    lignes_py.append("    {")
+    lignes_py.append(f'        "artiste_id": {json.dumps(item["artiste_id"], ensure_ascii=False)},')
+    lignes_py.append(f'        "nom": {json.dumps(item["nom"], ensure_ascii=False)},')
+    lignes_py.append(f'        "plus_de_videos": {item["plus_de_videos"]},')
+    lignes_py.append(f'        "plus_de_photos": {item["plus_de_photos"]},')
+    lignes_py.append("    },")
 lignes_py.append("]\n")
 
 with open(FICHIER_SORTIE, "w", encoding="utf-8") as f:
@@ -382,10 +1113,80 @@ def afficher_categorie(titre, liste):
             print(f"  - {msg}")
 
 
+# ============================ AFFICHAGE PAR BLOCS DÉDIÉS ============================
+
+# 1. Artistes DÉJÀ EN BD (mis bien en évidence en premier !)
+if artistes_existants:
+    print(f"\n=== 👤 ARTISTES DÉJÀ EN BD (À RECHARGER) ({len(artistes_existants)}) ===")
+    for _, _, _, ligne in sorted(artistes_existants, key=lambda x: x[0].lower()):
+        print(ligne)
+
+# 2. Nouveaux artistes
+if artistes_nouveaux:
+    print(f"\n=== 🆕 NOUVEAUX ARTISTES (JAMAIS EN BD) ({len(artistes_nouveaux)}) ===")
+    for _, ligne in sorted(artistes_nouveaux, key=lambda x: x[0].lower()):
+        print(ligne)
+
+afficher_categorie("Artiste(s) qui n'a plus de videos", alertes_plus_de_videos)
+afficher_categorie("Artiste(s) qui n'a plus de photos", alertes_plus_de_photos)
+afficher_categorie("Artiste(s) qui n'a plus de photos, plus de videos (pp pv)", alertes_plus_de_photos_videos)
+afficher_categorie("✍️ NOUVELLES ÉCRITURES À ENREGISTRER", alertes_ecritures_nouvelles)
+afficher_categorie("🚨 CONFLITS D'ÉCRITURE (NON MODIFIÉS PAR SÉCURITÉ)", alertes_conflits_ecriture)
+afficher_categorie("🚫 NOUVEAUX SANS LIEN DE PAGE (NON ENREGISTRÉS)", alertes_nouveaux_sans_lien)
+afficher_categorie("🔑 CODES PHRASES INCONNUS", alertes_codes_inconnus)
+afficher_categorie("🚫 INCOHÉRENCES / BLOCS IGNORÉS", alertes_incoherences)
+afficher_categorie("❌ ÉCHECS DE TÉLÉCHARGEMENT", alertes_echecs_dl)
 afficher_categorie("⏭️ DÉJÀ ENREGISTRÉS EN BD", alertes_deja_enregistres)
 afficher_categorie("🎬 ARTISTES SANS AUCUNE VIDÉO", alertes_sans_video)
 afficher_categorie("⚠️ VIDÉOS IGNORÉES (SANS PHRASE '-')", alertes_sans_phrase)
-afficher_categorie("🚫 BLOCS IGNORÉS / INCOHÉRENCES (**)", alertes_incoherences)
 afficher_categorie("📁 FICHIERS ABSENTS SUR LE DISQUE", alertes_absents)
 
-print(f"\n✅ Terminé : {len(entrees_finales)} nouvelle(s) vidéo(s) prêtes dans '{FICHIER_SORTIE}'")
+# 3. GRANDES LIGNES : avec les noms directement visibles !
+print("\n=== 📊 GRANDES LIGNES (RÉSUMÉ PAR CAS) ===")
+if artistes_existants:
+    details_ex = ", ".join(f"{nom} ({nb} en BD, page={p})" for nom, nb, p, _ in sorted(artistes_existants, key=lambda x: x[0].lower()))
+    print(f"  👤 Artistes DÉJÀ en BD ({len(artistes_existants)})  : {details_ex}")
+else:
+    print(f"  👤 Artistes DÉJÀ en BD (0)       : aucun (100% nouveaux)")
+
+print(f"  🆕 Nouveaux artistes ({len(artistes_nouveaux)})        : {len(entrees_finales)} vidéo(s) prêtes au total")
+print(f"  ⬇️ Vidéos téléchargées           : {nb_dl_effectues}")
+print(f"  📦 Trouvées dans 'phrases' (à déplacer par ajouter-artistes) : {nb_a_deplacer_phrases}")
+
+if alertes_plus_de_videos:
+    noms_pv = ", ".join(nom for _, nom, _ in sorted(alertes_plus_de_videos, key=lambda x: x[1].lower()))
+    print(f"  Artiste(s) qui n'a plus de videos ({len(alertes_plus_de_videos)}) : {noms_pv}")
+else:
+    print(f"  Artiste(s) qui n'a plus de videos     : 0")
+
+if alertes_plus_de_photos:
+    noms_pp = ", ".join(nom for _, nom, _ in sorted(alertes_plus_de_photos, key=lambda x: x[1].lower()))
+    print(f"  Artiste(s) qui n'a plus de photos ({len(alertes_plus_de_photos)}) : {noms_pp}")
+else:
+    print(f"  Artiste(s) qui n'a plus de photos     : 0")
+
+if alertes_plus_de_photos_videos:
+    noms_pppv = ", ".join(nom for _, nom, _ in sorted(alertes_plus_de_photos_videos, key=lambda x: x[1].lower()))
+    print(f"  Artiste(s) qui n'a plus de photos, plus de videos (pp pv) ({len(alertes_plus_de_photos_videos)}) : {noms_pppv}")
+else:
+    print(f"  Artiste(s) qui n'a plus de photos, plus de videos (pp pv) : 0")
+
+print(f"  ✍️ Écritures à compléter         : {len(alertes_ecritures_nouvelles)}")
+print(f"  🚨 Conflits écriture (bloqués)   : {len(alertes_conflits_ecriture)}")
+print(f"  🚫 Nouveaux sans lien (bloqués)  : {len(alertes_nouveaux_sans_lien)}")
+print(f"  🔑 Codes phrases inconnus        : {len(alertes_codes_inconnus)}")
+
+if alertes_incoherences:
+    print(f"  🚫 Incohérences ({len(alertes_incoherences)})           : à vérifier dans la liste ci-dessus !")
+else:
+    print(f"  🚫 Incohérences                  : 0")
+
+if alertes_deja_enregistres:
+    vids_deja = ", ".join(f"{nom}" for _, nom, _ in alertes_deja_enregistres)
+    print(f"  ⏭️ Vidéos déjà en BD ({len(alertes_deja_enregistres)})    : {vids_deja}")
+else:
+    print(f"  ⏭️ Vidéos déjà en BD             : 0")
+
+print(f"  📁 Fichiers absents sur disque   : {len(alertes_absents)}")
+
+print(f"\n✅ Terminé : {len(entrees_finales)} vidéo(s) prêtes dans '{FICHIER_SORTIE}' (lance ensuite ajouter-artistes.py)")

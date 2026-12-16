@@ -4,6 +4,7 @@ import random
 import sqlite3
 import requests
 from datetime import datetime
+from histo import enregistrer_publication
 
 # ======================= CONFIG MUSIQUE =======================
 # 0 = Nouveaux uniquement (ancien = 0, hors revenus), limités à 30 par jour
@@ -15,7 +16,7 @@ ancien = 1
 DB_PATH = "bm.db"
 VERSION = "v27.0"
 VERIFIER_CRENEAU_06H_14H = False   # Mets True pour bloquer en dehors de 06h00 - 14h00
-PAGE_A_PUBLIER = "bmcg"            # None = toutes les pages
+PAGE_A_PUBLIER = "bmbj"            # None = toutes les pages
 RAFALE_NOUVEAUX = 30               # nombre maximum de nouveaux publiés par jour
 
 # Pause aléatoire entre chaque artiste (en secondes)
@@ -193,6 +194,7 @@ def lancer_robot():
         conn.commit()
 
     session = requests.Session()
+    pages_traitees = []
 
     try:
         if PAGE_A_PUBLIER:
@@ -231,6 +233,8 @@ def lancer_robot():
             if not token or token.startswith("COLLE_") or len(token) < 50:
                 print(f"⚠️ Token invalide ou manquant pour {page['nom_page']} — page ignorée.")
                 continue
+
+            pages_traitees.append(page_code)
 
             if ancien == 0:
                 filtre_mode = "AND ancien = 0 AND COALESCE(revenu, 0) = 0"
@@ -333,6 +337,10 @@ def lancer_robot():
                         (phrase["id"],),
                     )
                     conn.commit()
+
+                    # 👉 C'est bien ICI qu'il doit être appelé (après chaque publication réussie) :
+                    enregistrer_publication(art_id, art_nom, page_code, aujourdhui, contenu["id"])
+
                     fait += 1
                     publies_salve += 1
 
@@ -354,7 +362,13 @@ def lancer_robot():
     finally:
         session.close()
         conn.close()
-        print("\n🏁 Cycle de publication terminé !")
+        if PAGE_A_PUBLIER:
+            cible_str = f" sur {PAGE_A_PUBLIER}"
+        elif pages_traitees:
+            cible_str = f" sur {', '.join(pages_traitees)}"
+        else:
+            cible_str = ""
+        print(f"\n🏁 Cycle de publication terminé{cible_str} ")
 
 
 if __name__ == "__main__":
