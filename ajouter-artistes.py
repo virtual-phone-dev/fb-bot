@@ -90,7 +90,7 @@ liens_ct_bd = {}  # cle_lien -> (contenu_id, artiste_id, fichier, lien_contenu)
 for cid, art_id_ct, cfichier, clien in cur.execute(
     "SELECT id, artiste_id, COALESCE(fichier, ''), COALESCE(lien_contenu, '') FROM contenus"
 ).fetchall():
-    if clien:
+    if clien and clien.strip():
         liens_ct_bd[cle_lien_contenu(clien)] = (cid, art_id_ct, cfichier, clien)
 
 avertissements_page = []
@@ -448,7 +448,7 @@ for art_id, s in artistes_stats.items():
     if nb_v_add > 0:
         par_page[s["page"]] = par_page.get(s["page"], 0) + nb_v_add
 
-    if s["est_nouveau_artiste"]:
+    if s.get("est_nouveau_artiste"):
         nouveaux_artistes_ajoutes.append(
             f"{s['nom']} ({art_id}) {page_info}{tag_pvpp} : artiste ajouté + {nb_v_add} vidéo(s) ajoutée(s) + {nb_ph_add} phrase(s) | Total BD: {s['total_contenus_bd']}"
         )
@@ -456,7 +456,7 @@ for art_id, s in artistes_stats.items():
         artistes_recharges.append(
             f"{s['nom']} ({art_id}) {page_info}{tag_pvpp} : +{nb_v_add} nouvelle(s) vidéo(s) ajoutée(s) + {nb_ph_add} phrase(s){tag_ecr} | Total BD: {s['total_contenus_bd']}"
         )
-    elif nb_v_maj > 0 or s["ecriture_ajoutee"] or s["pv_pp_modifies"]:
+    elif nb_v_maj > 0 or s.get("ecriture_ajoutee") or s.get("pv_pp_modifies"):
         videos_completees_seules.append(
             f"{s['nom']} ({art_id}) {page_info}{tag_pvpp} : {nb_v_maj} vidéo(s) complétée(s) (+{nb_ph_add} phrase(s)){tag_ecr} | Total BD: {s['total_contenus_bd']}"
         )

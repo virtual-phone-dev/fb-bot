@@ -1,9 +1,11 @@
 import os
 import re
+import sys
 import json
 import time
 import shutil
 import sqlite3
+import subprocess
 import unicodedata
 
 try:
@@ -24,11 +26,12 @@ MODELES_A_IGNORER = {"1.mp4", "2.mp4", "3.mp4"}
 
 # ======================= MODE AUTRE LISTE =======================
 mode_autres_liste = 1             # 1 = utilise 'autres_liste' | 0 = fonctionne normalement avec liste.txt
-autres_liste = "r bmbj.txt"       # nom du fichier txt à lire quand mode_autres_liste = 1
-PAGE_CODE = "bmbj"                # page par défaut uniquement si l'artiste est tout nouveau (absent de la BD)
+autres_liste = "r bmcm.txt"         # nom du fichier txt à lire quand mode_autres_liste = 1
+PAGE_CODE = "bmcm"                  # page par défaut uniquement si l'artiste est tout nouveau (absent de la BD)
 
 TELECHARGER_VIDEOS = 1            # 1 = télécharge automatiquement les vidéos manquantes | 0 = vérifie sans télécharger
 PAUSE_TELECHARGEMENT = 2          # pause en secondes entre 2 téléchargements
+NAVIGATEUR_COOKIES = "firefox"    # utilisé automatiquement si une vidéo Facebook demande une connexion
 # =================================================================
 
 if mode_autres_liste not in (0, 1):
@@ -355,14 +358,26 @@ def verifier_deja_enregistre(cur, artiste_id_bd, chemin_fichier, phrases, lien_c
     return True, (len(nouvelles_ph) > 0), lien_ajoute, fichier_bd
 
 
+def besoin_authentification_ytdlp(err):
+    msg = str(err).lower()
+    return any(k in msg for k in (
+        "age-restricted",
+        "requires authentication",
+        "--cookies",
+        "login",
+        "log in",
+    ))
+
+
 def telecharger_video_ytdlp(url, chemin_cible, ffmpeg_exe):
     if yt_dlp is None:
         raise RuntimeError("yt-dlp n'est pas installé (python -m pip install -U yt-dlp).")
 
     base_sans_ext = os.path.splitext(chemin_cible)[0]
+    fmt = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" if ffmpeg_exe else "best[ext=mp4]/best"
     opts = {
         "outtmpl": base_sans_ext + ".%(ext)s",
-        "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" if ffmpeg_exe else "best[ext=mp4]/best",
+        "format": fmt,
         "noplaylist": True,
         "overwrites": True,
         "quiet": True,
@@ -372,8 +387,32 @@ def telecharger_video_ytdlp(url, chemin_cible, ffmpeg_exe):
         opts["ffmpeg_location"] = os.path.dirname(ffmpeg_exe)
         opts["merge_output_format"] = "mp4"
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([url])
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+    except Exception as e1:
+        if not besoin_authentification_ytdlp(e1) or not NAVIGATEUR_COOKIES:
+            raise
+        nav = NAVIGATEUR_COOKIES.strip().lower()
+        print(f"   🔐 Vidéo soumise à authentification -> nouvel essai avec cookies {nav}...")
+        cmd = [
+            sys.executable, "-m", "yt_dlp",
+            "--cookies-from-browser", nav,
+            "--no-playlist",
+            "--force-overwrites",
+            "--quiet",
+            "--no-warnings",
+            "-f", fmt,
+            "-o", base_sans_ext + ".%(ext)s",
+        ]
+        if ffmpeg_exe:
+            cmd.extend(["--ffmpeg-location", os.path.dirname(ffmpeg_exe), "--merge-output-format", "mp4"])
+        cmd.append(url)
+
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout or "Échec yt-dlp avec cookies").strip()
+            raise RuntimeError(err_msg)
 
     if os.path.isfile(chemin_cible):
         return chemin_cible
@@ -466,6 +505,13 @@ def analyser_pv_pp_bd(
     return pv_final, pp_final, reset_pv, pv_a_cocher, pp_a_cocher
 
 
+def remplacer_entete_bilan(m):
+    nom_art = m.group(1).strip()
+    suite = (m.group(2) or "").strip()
+    entete_etoiles = f"** {suite}" if suite else "**"
+    return f"{entete_etoiles}\n{nom_art}"
+
+
 # ===================== INITIALISATION =====================
 banque_codes, erreurs_codes = charger_codes_phrases(FICHIER_CODES_PHRASES)
 index_dossier_phrases = indexer_dossier_phrases(DOSSIER_PHRASES)
@@ -486,14 +532,14 @@ texte_brut = re.sub(r"(?m)^[ \t]*(?:📊|🔍|📋).*$", "", texte_brut)
 texte_brut = re.sub(r"(?m)^[ \t]*-[ \t]*Artistes avec .*:[ \t]*\d+[ \t]*$", "", texte_brut)
 
 MOTIF_ENTETE_BILAN = re.compile(
-    r"(?m)^[ \t]*\[\d+\s*contenu\(s\)\][ \t]*(.+?)[ \t]*\((?:ancien|nouveau)[ \t]*\|.*\)[ \t]*$"
+    r"(?m)^[ \t]*\[\d+\s*contenu\(s\)\][ \t]*(.+?)[ \t]*\((?:ancien|nouveau)[ \t]*\|[^)\n]*\)(?:[ \t]+([^\r\n]*\S))?[ \t]*$"
 )
-texte_brut = MOTIF_ENTETE_BILAN.sub(r"**\n\1", texte_brut)
+texte_brut = MOTIF_ENTETE_BILAN.sub(remplacer_entete_bilan, texte_brut)
 
 MOTIF_ENTETE_ID_SURNOM = re.compile(
-    r"(?m)^[ \t]*-?[ \t]*(.+?)[ \t]*\([ \t]*(?:(?:ancien|nouveau)[ \t]*\|[ \t]*)?id[ \t]*:[^|\n]+\|[ \t]*surnom[ \t]*:[^\n)]*\)[ \t]*$"
+    r"(?m)^[ \t]*-?[ \t]*(.+?)[ \t]*\([ \t]*(?:(?:ancien|nouveau)[ \t]*\|[ \t]*)?id[ \t]*:[^|\n]+\|[ \t]*surnom[ \t]*:[^)\n]*\)(?:[ \t]+([^\r\n]*\S))?[ \t]*$"
 )
-texte_brut = MOTIF_ENTETE_ID_SURNOM.sub(r"**\n\1", texte_brut)
+texte_brut = MOTIF_ENTETE_ID_SURNOM.sub(remplacer_entete_bilan, texte_brut)
 
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()

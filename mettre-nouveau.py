@@ -35,6 +35,8 @@ if simulation not in (0, 1):
 page_cible = None if page_code in (0, None, "", "0") else str(page_code).strip()
 
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png", ".webp")
+MODELES_A_IGNORER = {"1.mp4", "2.mp4", "3.mp4"}
+MOTIF_SEPARATEUR = re.compile(r"(?m)^[ \t]*\*\*(?:[ \t]+[^\r\n]*)?[ \t]*$")
 MOTIF_SECTION_REVENU = re.compile(r"^revenu\s*\(\s*([a-z0-9_-]+)\s*\)\s*$", re.IGNORECASE)
 MOTIF_ID_SURNOM = re.compile(
     r"^(?:-\s*|\[\d+\s*contenu\(s\)\]\s*)?(.+?)\s*\(\s*(?:(?:ancien|nouveau)\s*\|\s*)?id\s*:\s*(.+?)\s*\|\s*surnom\s*:\s*(.*?)\s*\)\s*$",
@@ -56,9 +58,16 @@ def sans_accents_slug(texte):
     return re.sub(r"[^a-z0-9]+", "-", sans_acc.lower()).strip("-")
 
 
+def est_lien_contenu(url):
+    u = url.lower()
+    return any(x in u for x in ("/reel/", "/videos/", "/watch", "/photo", "/share/", "/posts/", "permalink.php", "story.php"))
+
+
 def cle_lien(url):
     """Identifie un profil Facebook, peu importe la fin du lien (/reels, &sk=photos...)."""
     if not url:
+        return None
+    if est_lien_contenu(url):
         return None
     m = re.search(r"[?&]id=(\d+)", url)
     if m:
@@ -82,7 +91,8 @@ def est_media_lien_ou_phrase(ligne):
 
 def ligne_ignoree(ligne):
     return (
-        ligne.startswith(("#", "📊", "🔍", "📋"))
+        ligne.lower() in MODELES_A_IGNORER
+        or ligne.startswith(("#", "📊", "🔍", "📋"))
         or bool(MOTIF_LIGNE_RESUME.match(ligne))
         or bool(MOTIF_ENTETE_RAPPORT.match(ligne))
     )
@@ -115,6 +125,8 @@ def lire_entrees_simples(lignes):
             }
             entrees.append(dernier)
         elif ligne.lower().startswith("http"):
+            if est_lien_contenu(ligne):
+                continue
             if dernier is None:
                 entrees.append({
                     "nom": "", "id": "", "surnom": "", "ecriture": "0",
@@ -146,21 +158,21 @@ def lire_entrees(texte_brut):
         if l.strip() and not ligne_ignoree(l.strip())
     ]
 
-    # Mode blocs '**' (format liste.txt)
-    if "**" in lignes_utiles:
+    # Mode blocs '**' (format liste.txt / r *.txt)
+    if any(MOTIF_SEPARATEUR.match(l) for l in lignes_utiles):
         premiere_ligne = lignes_utiles[0] if lignes_utiles else ""
-        debut_sans_etoiles = (premiere_ligne != "**")
-        if debut_sans_etoiles and not MOTIF_ID_SURNOM.match(premiere_ligne):
+        debut_sans_etoiles = not bool(MOTIF_SEPARATEUR.match(premiere_ligne))
+        if debut_sans_etoiles and not MOTIF_ID_SURNOM.match(premiere_ligne) and not MOTIF_SECTION_REVENU.match(premiere_ligne):
             incoherences.append("Le fichier ne commence pas par '**' (le 1er bloc risque d'être ignoré).")
 
-        sections = re.split(r"(?m)^\s*\*\*\s*$", texte_brut)
+        sections = MOTIF_SEPARATEUR.split(texte_brut)
         for idx, sec in enumerate(sections):
             lignes = [l.strip() for l in sec.splitlines() if l.strip() and not ligne_ignoree(l.strip())]
             if not lignes:
                 continue
 
             if idx == 0 and debut_sans_etoiles:
-                if MOTIF_ID_SURNOM.match(lignes[0]):
+                if MOTIF_ID_SURNOM.match(lignes[0]) or MOTIF_SECTION_REVENU.match(lignes[0]):
                     entrees.extend(lire_entrees_simples(lignes))
                 else:
                     nom_suspect = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
@@ -175,24 +187,58 @@ def lire_entrees(texte_brut):
                 incoherences.append(f"Section #{idx} : nom d'artiste manquant après '**' (trouvé '{lignes[0]}').")
                 continue
 
-            if len(lignes) >= 2 and not est_media_lien_ou_phrase(lignes[1]):
-                ecriture = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
-                nom = re.sub(r"\s*--+\s*$", "", lignes[1]).strip()
-                debut_suite = 2
+            entete = []
+            pos = 0
+            while pos < len(lignes) and not est_media_lien_ou_phrase(lignes[pos]):
+                entete.append(re.sub(r"\s*--+\s*$", "", lignes[pos]).strip())
+                pos += 1
+
+            premier_media = lignes[pos] if pos < len(lignes) else ""
+            if premier_media.lower().startswith("http") and est_lien_contenu(premier_media):
+                if len(entete) < 2:
+                    incoherences.append(
+                        f"'{entete[0] if entete else '?'}' : code phrase ou nom manquant avant le lien vidéo '{premier_media}'."
+                    )
+                    continue
+                entete = entete[:-1]
+
+            if len(entete) >= 3:
+                incoherences.append(
+                    f"'{entete[0]}' : trop de lignes ({entete}) avant '{premier_media}' (oubli probable de '**'). Bloc ignoré."
+                )
+                continue
+
+            if len(entete) == 2:
+                ecriture = entete[0]
+                nom = entete[1]
             else:
                 ecriture = "0"
-                nom = re.sub(r"\s*--+\s*$", "", lignes[0]).strip()
-                debut_suite = 1
+                nom = entete[0]
 
             lien_fb = ""
             oubli_etoiles = False
-            for l in lignes[debut_suite:]:
-                if l.lower().startswith("http"):
-                    if not lien_fb:
+            dans_phrase = False
+            reste_lignes = lignes[pos:]
+
+            for i_rel, l in enumerate(reste_lignes):
+                l_low = l.lower()
+                if l_low.startswith("http"):
+                    dans_phrase = False
+                    if not est_lien_contenu(l) and not lien_fb:
                         lien_fb = l
-                elif l.lower().endswith(EXTENSIONS_OK) or (l.startswith("-") and not MOTIF_ID_SURNOM.match(l)):
+                elif l_low.endswith(EXTENSIONS_OK):
+                    dans_phrase = False
+                    continue
+                elif l.startswith("-") and not MOTIF_ID_SURNOM.match(l):
+                    dans_phrase = True
                     continue
                 else:
+                    suite = reste_lignes[i_rel + 1] if (i_rel + 1) < len(reste_lignes) else ""
+                    if suite.lower().startswith("http") and est_lien_contenu(suite):
+                        dans_phrase = False
+                        continue
+                    if dans_phrase and (l.startswith("🎶") or "@" in l):
+                        continue
                     incoherences.append(
                         f"Ligne non reconnue '{l}' dans le bloc de '{nom}' (oubli probable de '**'). Bloc ignoré."
                     )
