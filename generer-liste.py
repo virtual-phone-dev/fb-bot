@@ -26,8 +26,8 @@ MODELES_A_IGNORER = {"1.mp4", "2.mp4", "3.mp4"}
 
 # ======================= MODE AUTRE LISTE =======================
 mode_autres_liste = 1             # 1 = utilise 'autres_liste' | 0 = fonctionne normalement avec liste.txt
-autres_liste = "r bmcm.txt"         # nom du fichier txt à lire quand mode_autres_liste = 1
-PAGE_CODE = "bmcm"                  # page par défaut uniquement si l'artiste est tout nouveau (absent de la BD)
+autres_liste = "r tm.txt"         # nom du fichier txt à lire quand mode_autres_liste = 1
+PAGE_CODE = "tm"                  # page par défaut uniquement si l'artiste est tout nouveau (absent de la BD)
 
 TELECHARGER_VIDEOS = 1            # 1 = télécharge automatiquement les vidéos manquantes | 0 = vérifie sans télécharger
 PAUSE_TELECHARGEMENT = 2          # pause en secondes entre 2 téléchargements
