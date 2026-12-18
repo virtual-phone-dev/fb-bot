@@ -13,6 +13,7 @@ UTILISER_GRAPH_API = 0     # 0 = passe direct par URL + Web Firefox (plus rapide
 FALLBACK_WEB = 1           # 1 = lit l'ID sur facebook.com avec les cookies Firefox | 0 = désactivé
 UTILISER_FIREFOX = 1       # 1 = charge ta session Facebook depuis Firefox | 0 = sans cookies
 PAUSE_SECONDES = 1.0       # pause entre 2 requêtes réseau (API / Web)
+NB_RETRIES_RESEAU = 2      # nombre de réessais en cas de micro-coupure réseau / DNS
 simulation = 0             # 1 = simulation (affiche sans écrire) | 0 = enregistre dans bm.db
 # ======================================================
 
@@ -53,22 +54,18 @@ def extraire_id_direct_url(url):
         return None
     u = url.strip()
 
-    # Ex: profile.php?id=61584960654915
     m = re.search(r"[?&]id=(\d{5,})", u)
     if m:
         return m.group(1)
 
-    # Ex: /people/Nom-Artiste/100089983608317/
     m = re.search(r"/people/[^/]+/(\d{5,})", u, re.IGNORECASE)
     if m:
         return m.group(1)
 
-    # Ex: /p/Nom-Artiste-100089983608317/
     m = re.search(r"/p/[^/?#]*-(\d{8,})(?:/|\?|#|$)", u, re.IGNORECASE)
     if m:
         return m.group(1)
 
-    # Ex: https://www.facebook.com/123456789012345/
     m = re.match(r"https?://(?:www\.|m\.|web\.|mbasic\.)?(?:facebook|fb)\.com/(\d{8,})(?:/|\?|#|$)", u, re.IGNORECASE)
     if m:
         return m.group(1)
@@ -129,6 +126,18 @@ def chercher_id_dans_html(html, ids_exclus):
     return None
 
 
+def requete_avec_retry(session, url, headers):
+    derniere_err = None
+    for essai in range(NB_RETRIES_RESEAU + 1):
+        try:
+            return session.get(url, headers=headers, allow_redirects=True, timeout=25)
+        except requests.RequestException as e:
+            derniere_err = e
+            if essai < NB_RETRIES_RESEAU:
+                time.sleep(3)
+    raise derniere_err
+
+
 def chercher_id_web(session, url_fb, username=None, ids_moi=None):
     ids_exclus = set(ids_moi or set())
     headers = {
@@ -138,7 +147,7 @@ def chercher_id_web(session, url_fb, username=None, ids_moi=None):
         "Sec-Fetch-Mode": "navigate",
     }
     try:
-        r = session.get(url_fb, headers=headers, allow_redirects=True, timeout=25)
+        r = requete_avec_retry(session, url_fb, headers)
         id_redir = extraire_id_direct_url(r.url)
         if id_redir and id_redir not in ids_exclus:
             return id_redir, None
@@ -154,12 +163,7 @@ def chercher_id_web(session, url_fb, username=None, ids_moi=None):
 
         # Secours mbasic si www n'a pas exposé l'ID
         if username:
-            r_mb = session.get(
-                f"https://mbasic.facebook.com/{username}",
-                headers=headers,
-                allow_redirects=True,
-                timeout=25,
-            )
+            r_mb = requete_avec_retry(session, f"https://mbasic.facebook.com/{username}", headers)
             id_mb_redir = extraire_id_direct_url(r_mb.url)
             if id_mb_redir and id_mb_redir not in ids_exclus:
                 return id_mb_redir, None
