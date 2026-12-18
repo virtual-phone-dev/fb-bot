@@ -21,6 +21,7 @@ parser.add_argument("--entree")
 parser.add_argument("--sortie")
 parser.add_argument("--no-open", action="store_true")
 parser.add_argument("--non-trouves-out")
+parser.add_argument("--exclus-out")
 args, _ = parser.parse_known_args()
 
 if args.entree:
@@ -172,13 +173,21 @@ liste_triee = sorted(artistes_valides.values(), key=cle_tri)
 entete = f"{nom_rapport} , {len(liste_triee)} artiste{'s' if len(liste_triee) > 1 else ''}"
 
 contenu_sortie = entete + "\n\n" + "\n".join(liste_triee) + "\n"
-#contenu_sortie = entete + "\n\n" + "\n\n".join(liste_triee) + "\n"
 with open(FICHIER_SORTIE, "w", encoding="utf-8") as f:
     f.write(contenu_sortie)
 
 if args.non_trouves_out:
     with open(args.non_trouves_out, "w", encoding="utf-8") as f:
         json.dump(non_trouves, f, ensure_ascii=False)
+
+if args.exclus_out:
+    exclus_tries = sorted(exclus_revenus, key=lambda x: cle_tri(x["nom_affiche"]))
+    lignes_exclus = [
+        f"{ex['nom_bd']} (id: {ex['id']} | surnom: {ex['nom_bd']})"
+        for ex in exclus_tries
+    ]
+    with open(args.exclus_out, "w", encoding="utf-8") as f:
+        f.write("\n".join(lignes_exclus) + ("\n" if lignes_exclus else ""))
 
 # ============================ RAPPORT CONSOLE ============================
 print(f"✅ {entete}")

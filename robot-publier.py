@@ -12,17 +12,17 @@ from histo import enregistrer_publication
 # 1 = Anciens uniquement  (ancien = 1)
 # 2 = Tout le monde       (anciens, puis revenus, puis nouveaux limités à 30)
 # 3 = Revenus uniquement  (ancien = 0 et revenu = 1), sans limite
-ancien = 0
+ancien = 1
 
 DB_PATH = "bm.db"
 VERSION = "v27.0"
 RAFALE_NOUVEAUX = 30               # nombre maximum de nouveaux publiés par jour
 VERIFIER_CRENEAU_06H_14H = False   # Mets True pour bloquer en dehors de 06h00 - 14h00
-PAGE_A_PUBLIER = "bmcm"            # None = toutes les pages (utilisé quand mode_parallele = 0)
-attendre_page_lente = 0            # 0 = pas le temps d'attendre (libère la console) | 1 = attend la fin de la pause puis publie
+PAGE_A_PUBLIER = "bmcd"            # None = toutes les pages (utilisé quand mode_parallele = 0)
+attendre_page_lente = 1            # 0 = pas le temps d'attendre (libère la console) | 1 = attend la fin de la pause puis publie
 
 # Mode parallèle (publie en même temps sur toutes les pages à '= 1' dans liste-pages-mode-parallele.txt)
-mode_parallele = 0                # 1 = mode parallèle activé | 0 = fonctionnement normal
+mode_parallele = 1                # 1 = mode parallèle activé | 0 = fonctionnement normal
 FICHIER_PAGES_PARALLELE = "liste-pages-mode-parallele.txt"
 
 # Pause aléatoire entre chaque artiste (en secondes)

@@ -4,7 +4,7 @@ import sqlite3
 from datetime import datetime
 
 DB_PATH = "bm.db"
-PAGE_CODE = "bmcm"
+PAGE_CODE = "bmcd"
 FICHIER_SORTIE = "bilan-contenus-non-publier.txt"
 
 # Configuration du filtre :

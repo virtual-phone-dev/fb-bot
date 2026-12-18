@@ -1,98 +1,124 @@
 ========================================================================
-🎩 RAPPORT CHEF — 17-12-2026 18:29:39 (durée : 14.3s)
+🎩 RAPPORT CHEF — 18-12-2026 10:46:46 (durée : 13.2s)
 Pages traitées (3) : bmbj, bmcg, bmfr
-Étapes exécutées : 21 réussie(s), 0 erreur(s)
+Étapes exécutées : 24 réussie(s), 0 erreur(s)
 ========================================================================
 
 📊 STATISTIQUES APRÈS TRAITEMENT :
-   - bmbj     | Fidèles :  11 (non publiés auj. :  0) | Nouveaux :   0 (non publiés auj. :  0) | Photos OK
-   - bmcg     | Fidèles :  12 (non publiés auj. :  0) | Nouveaux :   0 (non publiés auj. :  0) | Photos OK
-   - bmfr     | Fidèles :   6 (non publiés auj. :  0) | Nouveaux :   0 (non publiés auj. :  0) | Photos OK
+   - bmbj     | Fidèles :  12 (non publiés auj. : 12) | Nouveaux :   3 (non publiés auj. :  3) | ⚠️ <4 photos : 1
+   - bmcg     | Fidèles :   9 (non publiés auj. :  9) | Nouveaux :   2 (non publiés auj. :  2) | Photos OK
+   - bmfr     | Fidèles :  11 (non publiés auj. : 11) | Nouveaux :   0 (non publiés auj. :  0) | ⚠️ <4 photos : 5
+
+📸 ALERTE PHOTOS (< 4 photos chez les fidèles) :
+   - bmbj : 1 fidèle(s) -> voir 'sorties_chef/photos-manquantes-bmbj.txt'
+   - bmfr : 5 fidèle(s) -> voir 'sorties_chef/photos-manquantes-bmfr.txt'
 
 ========================================================================
 📄 DÉTAILS PAGE : bmbj
 ========================================================================
 
---- Nettoyage rapport (passe 1) (✅ OK | 1.7s) ---
-✅ rapport bmbj , 11 artistes
+--- Nettoyage rapport (passe 1) (✅ OK | 0.9s) ---
+✅ rapport bmbj , 13 artistes
 📄 Résultat enregistré dans : sorties_chef\nettoyer-rapport-bmbj.txt
 
 🏷️ Noms de tes pages ignorés (4 ligne(s)) :
    - Blue Music Bénin (4x)
 
-✨ Aucune anomalie détectée.
+❌ NON TROUVÉS dans la BD (2 nom(s), exclus du résultat) :
+   - Cobra Yøyø (2x)
+   - Gerthie Duvalsaint
 
---- Passer tous en pas sérieux (ancien=2) (✅ OK | 0.4s) ---
+⚠️ INCOHÉRENCES (1) :
+   - 'MĮSS BØY' (miss-boy) est sur la page 'bmfr' en BD (pas sur 'bmbj').
+
+--- Passer tous en pas sérieux (ancien=2) (✅ OK | 0.3s) ---
 Page : bmbj | Cible : nouveaux et anciens (serieux=1, anciens + nouveaux)
-👥 Fidèles actuels : 11/50
+👥 Fidèles actuels : 10/50
 
-🔄 13 nouveaux et anciens à passer en pas sérieux (serieux=0, ancien=0) :
+🔄 15 nouveaux et anciens à passer en pas sérieux (serieux=0, ancien=0) :
 
    1. black nimba (black-nimba) [ancien]
    2. linho (linho) [ancien]
-   3. nofeda (nofeda) [ancien]
-   4. cobra one (cobra-one) [ancien]
+   3. cobra one (cobra-one) [ancien]
+   4. delirant (delirant) [ancien]
    5. shaddy (shaddy) [ancien]
-   6. waranho (waranho) [ancien]
-   7. nix (nix) [ancien]
-   8. sony master (sony-master) [ancien]
-   9. destino (destino) [ancien]
-   10. carin (carin) [ancien]
-   11. ukery (ukery) [ancien]
-   12. delirant (delirant) [nouveau]
-   13. keyfly (keyfly) [nouveau]
+   6. nix (nix) [ancien]
+   7. sony master (sony-master) [ancien]
+   8. destino (destino) [ancien]
+   9. carin (carin) [ancien]
+   10. ukery (ukery) [ancien]
+   11. mc christmas (mc-christmas) [nouveau]
+   12. wick (wick) [nouveau]
+   13. lil anna (lil-anna) [nouveau]
+   14. matcho (matcho) [nouveau]
+   15. kauric (kauric) [nouveau]
 
-🎉 13 artiste(s) passés en pas sérieux (serieux=0, ancien=0).
+🎉 15 artiste(s) passés en pas sérieux (serieux=0, ancien=0).
 👥 Fidèles sur 'bmbj' : 0/50
 
---- Remettre les actifs en sérieux (ancien=1) (✅ OK | 0.3s) ---
+--- Remettre les actifs en sérieux (ancien=1) (✅ OK | 0.4s) ---
 serieux = 1 | ancien = 1 | création sur : bmbj
 
 ✅ black nimba (black-nimba) [bmbj]
 ✅ carin (carin) [bmbj]
 ✅ cobra one (cobra-one) [bmbj]
+✅ delirant (delirant) [bmbj]
 ✅ destino (destino) [bmbj]
-✅ waranho (waranho) [bmbj]
+✅ kauric (kauric) [bmbj]
 ✅ linho (linho) [bmbj]
+✅ wick (wick) [bmbj]
+✅ miss boy (miss-boy) [bmfr]
 ✅ nix (nix) [bmbj]
-✅ nofeda (nofeda) [bmbj]
 ✅ shaddy (shaddy) [bmbj]
 ✅ sony master (sony-master) [bmbj]
 ✅ ukery (ukery) [bmbj]
 
-🎉 11 artiste(s) mis à jour, 0 créé(s) : serieux = 1, ancien = 1.
+🎉 13 artiste(s) mis à jour, 0 créé(s) : serieux = 1, ancien = 1.
 
---- Mettre les vrais revenus en nouveau (revenu.txt) (✅ OK | 0.3s) ---
-ℹ️ Aucun revenu dans 'revenu.txt' pour 'bmbj'.
+--- Remettre les exclus qui ont liké en nouveau (serieux=1, ancien=0) (✅ OK | 0.2s) ---
+serieux = 1 | ancien = 0
+
+🆕 0 artiste(s) passés en nouveau :
+
+--- Mettre les vrais revenus en nouveau (revenu.txt) (✅ OK | 0.4s) ---
+Page : bmbj | serieux = 1 | ancien = 0
+
+🆕 3 artiste(s) passés en nouveau :
+  ✅ lil anna (lil-anna) [bmbj]
+  ✅ mc christmas (mc-christmas) [bmbj]
+  ✅ matcho (matcho) [bmbj]
 
 --- Bilan anciens non publiés (✅ OK | 0.4s) ---
-✅ Bilan enregistré dans 'sorties_chef/bilan-anciens-bmbj.txt' (0 artiste(s) non publié(s)) !
+✅ Bilan enregistré dans 'sorties_chef/bilan-anciens-bmbj.txt' (12 artiste(s) non publié(s)) !
 
---- Bilan nouveaux non publiés (✅ OK | 0.2s) ---
-✅ Bilan enregistré dans 'sorties_chef/bilan-nouveaux-bmbj.txt' (0 artiste(s) non publié(s)) !
+--- Bilan nouveaux non publiés (✅ OK | 0.3s) ---
+✅ Bilan enregistré dans 'sorties_chef/bilan-nouveaux-bmbj.txt' (3 artiste(s) non publié(s)) !
 
---- Vérifier photos (< 4 photos) (✅ OK | 0.2s) ---
-✅ Tous les fidèles de 'bmbj' ont au moins 4 photos.
+--- Vérifier photos (< 4 photos) (✅ OK | 0.4s) ---
+⚠️ 1 fidèle(s) avec moins de 4 photos sur 'bmbj' -> 'sorties_chef/photos-manquantes-bmbj.txt' :
+   - kauric (kauric) : 0/4 photo(s)
 
 ========================================================================
 📄 DÉTAILS PAGE : bmcg
 ========================================================================
 
 --- Nettoyage rapport (passe 1) (✅ OK | 0.3s) ---
-✅ rapport bmcg , 12 artistes
+✅ rapport bmcg , 9 artistes
 📄 Résultat enregistré dans : sorties_chef\nettoyer-rapport-bmcg.txt
 
-🏷️ Noms de tes pages ignorés (7 ligne(s)) :
-   - Blue Music Congo (7x)
+🏷️ Noms de tes pages ignorés (4 ligne(s)) :
+   - Blue Music Congo (4x)
 
-❌ NON TROUVÉS dans la BD (1 nom(s), exclus du résultat) :
-   - PHÉNO mène
+❌ NON TROUVÉS dans la BD (3 nom(s), exclus du résultat) :
+   - James Mbiko
+   - Lionel Tshimanga
+   - marketing béni
 
 --- Passer tous en pas sérieux (ancien=2) (✅ OK | 0.5s) ---
 Page : bmcg | Cible : nouveaux et anciens (serieux=1, anciens + nouveaux)
-👥 Fidèles actuels : 11/50
+👥 Fidèles actuels : 9/50
 
-🔄 14 nouveaux et anciens à passer en pas sérieux (serieux=0, ancien=0) :
+🔄 10 nouveaux et anciens à passer en pas sérieux (serieux=0, ancien=0) :
 
    1. dexk (dexk) [ancien]
    2. blizzard flex (blizzard-flex) [ancien]
@@ -100,103 +126,124 @@ Page : bmcg | Cible : nouveaux et anciens (serieux=1, anciens + nouveaux)
    4. mister one (mister-one) [ancien]
    5. ckairy (ckairy) [ancien]
    6. lako (lako) [ancien]
-   7. negre (negre) [ancien]
+   7. peck-ney (peck-ney) [ancien]
    8. one pegaze (one-pegaze) [ancien]
    9. roi (roi) [ancien]
-   10. lasbil (lasbil) [ancien]
-   11. massoma (massoma) [ancien]
-   12. marc (marc) [nouveau]
-   13. peck-ney (peck-ney) [nouveau]
-   14. nelz (nelz) [nouveau]
+   10. dashor (dashor) [nouveau]
 
-🎉 14 artiste(s) passés en pas sérieux (serieux=0, ancien=0).
+🎉 10 artiste(s) passés en pas sérieux (serieux=0, ancien=0).
 👥 Fidèles sur 'bmcg' : 0/50
 
---- Remettre les actifs en sérieux (ancien=1) (✅ OK | 0.4s) ---
+--- Remettre les actifs en sérieux (ancien=1) (✅ OK | 0.3s) ---
 serieux = 1 | ancien = 1 | création sur : bmcg
 
 ✅ blizzard flex (blizzard-flex) [bmcg]
 ✅ ckairy (ckairy) [bmcg]
-✅ nelz (nelz) [bmcg]
 ✅ dexk (dexk) [bmcg]
 ✅ flg (flg) [bmcg]
 ✅ lako (lako) [bmcg]
-✅ lasbil (lasbil) [bmcg]
 ✅ roi (roi) [bmcg]
-✅ massoma (massoma) [bmcg]
 ✅ mister one (mister-one) [bmcg]
-✅ negre (negre) [bmcg]
 ✅ one pegaze (one-pegaze) [bmcg]
+✅ peck-ney (peck-ney) [bmcg]
 
-🎉 12 artiste(s) mis à jour, 0 créé(s) : serieux = 1, ancien = 1.
+🎉 9 artiste(s) mis à jour, 0 créé(s) : serieux = 1, ancien = 1.
 
---- Mettre les vrais revenus en nouveau (revenu.txt) (✅ OK | 0.6s) ---
-ℹ️ Aucun revenu dans 'revenu.txt' pour 'bmcg'.
+--- Remettre les exclus qui ont liké en nouveau (serieux=1, ancien=0) (✅ OK | 0.3s) ---
+serieux = 1 | ancien = 0
+
+🆕 0 artiste(s) passés en nouveau :
+
+--- Mettre les vrais revenus en nouveau (revenu.txt) (✅ OK | 0.4s) ---
+Page : bmcg | serieux = 1 | ancien = 0
+
+🆕 2 artiste(s) passés en nouveau :
+  ✅ dashor (dashor) [bmcg]
+  ✅ wick (wick) [bmcg] (était ancien=1 -> remis nouveau)
+
+🚚 Dont 1 déplacé(s) :
+  ➡️ wick (wick) : bmbj -> bmcg (serieux=1, ancien=0)
 
 --- Bilan anciens non publiés (✅ OK | 0.2s) ---
-✅ Bilan enregistré dans 'sorties_chef/bilan-anciens-bmcg.txt' (0 artiste(s) non publié(s)) !
+✅ Bilan enregistré dans 'sorties_chef/bilan-anciens-bmcg.txt' (9 artiste(s) non publié(s)) !
 
---- Bilan nouveaux non publiés (✅ OK | 0.2s) ---
-✅ Bilan enregistré dans 'sorties_chef/bilan-nouveaux-bmcg.txt' (0 artiste(s) non publié(s)) !
+--- Bilan nouveaux non publiés (✅ OK | 0.4s) ---
+✅ Bilan enregistré dans 'sorties_chef/bilan-nouveaux-bmcg.txt' (2 artiste(s) non publié(s)) !
 
---- Vérifier photos (< 4 photos) (✅ OK | 0.4s) ---
+--- Vérifier photos (< 4 photos) (✅ OK | 0.2s) ---
 ✅ Tous les fidèles de 'bmcg' ont au moins 4 photos.
 
 ========================================================================
 📄 DÉTAILS PAGE : bmfr
 ========================================================================
 
---- Nettoyage rapport (passe 1) (✅ OK | 0.3s) ---
-✅ rapport bmfr , 6 artistes
+--- Nettoyage rapport (passe 1) (✅ OK | 0.2s) ---
+✅ rapport bmfr , 11 artistes
 📄 Résultat enregistré dans : sorties_chef\nettoyer-rapport-bmfr.txt
 
-🏷️ Noms de tes pages ignorés (3 ligne(s)) :
-   - Blue Music France (3x)
+🏷️ Noms de tes pages ignorés (5 ligne(s)) :
+   - Blue Music France (5x)
 
-❌ NON TROUVÉS dans la BD (5 nom(s), exclus du résultat) :
-   - Al son del Cauto
-   - Alma del sur
-   - Goa Lupe
-   - La Isabelica
-   - Les Herbes Folles
+❌ NON TROUVÉS dans la BD (2 nom(s), exclus du résultat) :
+   - Jack Tchikani Fampou
+   - Valaire Ngute
 
---- Passer tous en pas sérieux (ancien=2) (✅ OK | 0.5s) ---
+--- Passer tous en pas sérieux (ancien=2) (✅ OK | 0.3s) ---
 Page : bmfr | Cible : nouveaux et anciens (serieux=1, anciens + nouveaux)
-👥 Fidèles actuels : 6/50
+👥 Fidèles actuels : 11/50
 
-🔄 7 nouveaux et anciens à passer en pas sérieux (serieux=0, ancien=0) :
+🔄 11 nouveaux et anciens à passer en pas sérieux (serieux=0, ancien=0) :
 
    1. miss boy (miss-boy) [ancien]
    2. a lencre noire (a-lencre-noire) [ancien]
    3. evening (evening) [ancien]
    4. ramso (ramso) [ancien]
    5. tulco (tulco) [ancien]
-   6. aicha (aicha) [ancien]
-   7. two five (two-five) [nouveau]
+   6. nesta (nesta) [ancien]
+   7. kazama (kazama) [ancien]
+   8. aicha (aicha) [ancien]
+   9. danik (danik) [ancien]
+   10. alee (alee) [ancien]
+   11. madap (madap) [ancien]
 
-🎉 7 artiste(s) passés en pas sérieux (serieux=0, ancien=0).
+🎉 11 artiste(s) passés en pas sérieux (serieux=0, ancien=0).
 👥 Fidèles sur 'bmfr' : 0/50
 
---- Remettre les actifs en sérieux (ancien=1) (✅ OK | 0.6s) ---
+--- Remettre les actifs en sérieux (ancien=1) (✅ OK | 0.3s) ---
 serieux = 1 | ancien = 1 | création sur : bmfr
 
 ✅ a lencre noire (a-lencre-noire) [bmfr]
 ✅ aicha (aicha) [bmfr]
+✅ alee (alee) [bmfr]
+✅ danik (danik) [bmfr]
 ✅ evening (evening) [bmfr]
+✅ madap (madap) [bmfr]
+✅ kazama (kazama) [bmfr]
 ✅ miss boy (miss-boy) [bmfr]
+✅ nesta (nesta) [bmfr]
 ✅ ramso (ramso) [bmfr]
 ✅ tulco (tulco) [bmfr]
 
-🎉 6 artiste(s) mis à jour, 0 créé(s) : serieux = 1, ancien = 1.
+🎉 11 artiste(s) mis à jour, 0 créé(s) : serieux = 1, ancien = 1.
 
---- Mettre les vrais revenus en nouveau (revenu.txt) (✅ OK | 0.6s) ---
+--- Remettre les exclus qui ont liké en nouveau (serieux=1, ancien=0) (✅ OK | 0.2s) ---
+serieux = 1 | ancien = 0
+
+🆕 0 artiste(s) passés en nouveau :
+
+--- Mettre les vrais revenus en nouveau (revenu.txt) (✅ OK | 0.2s) ---
 ℹ️ Aucun revenu dans 'revenu.txt' pour 'bmfr'.
 
---- Bilan anciens non publiés (✅ OK | 0.4s) ---
-✅ Bilan enregistré dans 'sorties_chef/bilan-anciens-bmfr.txt' (0 artiste(s) non publié(s)) !
+--- Bilan anciens non publiés (✅ OK | 0.2s) ---
+✅ Bilan enregistré dans 'sorties_chef/bilan-anciens-bmfr.txt' (11 artiste(s) non publié(s)) !
 
 --- Bilan nouveaux non publiés (✅ OK | 0.2s) ---
 ✅ Bilan enregistré dans 'sorties_chef/bilan-nouveaux-bmfr.txt' (0 artiste(s) non publié(s)) !
 
 --- Vérifier photos (< 4 photos) (✅ OK | 0.2s) ---
-✅ Tous les fidèles de 'bmfr' ont au moins 4 photos.
+⚠️ 5 fidèle(s) avec moins de 4 photos sur 'bmfr' -> 'sorties_chef/photos-manquantes-bmfr.txt' :
+   - alee (alee) : 0/4 photo(s)
+   - danik (danik) : 0/4 photo(s)
+   - kazama (kazama) : 0/4 photo(s)
+   - madap (madap) : 0/4 photo(s)
+   - nesta (nesta) : 0/4 photo(s)

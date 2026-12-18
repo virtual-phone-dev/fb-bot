@@ -20,7 +20,7 @@ OUVRIR_FICHIERS_PAGES = 1   # 1 = ouvre les fichiers indépendants de chaque pag
 MIN_PHOTOS_FIDELE = 4       # alerte si un fidèle a moins de X photos
 
 # Tu peux ajouter ici autant de scripts .py que tu veux (même 500) !
-# Variables disponibles dans args/sortie : {page}, {rapport}, {nettoye}, {revenu}, {sortie}, {dossier}
+# Variables disponibles dans args/sortie : {page}, {rapport}, {nettoye}, {exclus}, {revenu}, {sortie}, {dossier}
 ETAPES_PAR_PAGE = [
     {
         "nom": "Passer tous en pas sérieux (ancien=2)",
@@ -39,9 +39,18 @@ ETAPES_PAR_PAGE = [
         "actif": True,
     },
     {
+        "nom": "Remettre les exclus qui ont liké en nouveau (serieux=1, ancien=0)",
+        "script": "mettre-nouveau.py",
+        "args": ["--liste", "{exclus}", "--page", "0", "--simulation", "0"],
+        "sortie": None,
+        "ouvrir": False,
+        "si_existe": "{exclus}",
+        "actif": True,
+    },
+    {
         "nom": "Mettre les vrais revenus en nouveau (revenu.txt)",
         "script": "mettre-nouveau.py",
-        "args": ["--liste", "{revenu}", "--page", "{page}", "--filtre-section", "{page}"],
+        "args": ["--liste", "{revenu}", "--page", "{page}", "--filtre-section", "{page}", "--simulation", "0"],
         "sortie": None,
         "ouvrir": False,
         "si_existe": FICHIER_REVENU,
@@ -225,11 +234,18 @@ def main():
     for p in pages_valides:
         rapport_entree = MODELE_RAPPORT_ENTREE.format(page=p)
         sortie_nettoyee = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-{p}.txt")
+        sortie_exclus = os.path.join(DOSSIER_SORTIES, f"exclus-a-remettre-nouveau-{p}.txt")
         tmp_nt = os.path.join(DOSSIER_SORTIES, f".tmp_nt_{p}.json")
 
         ok, out, dt = lancer_script(
             "nettoyer-rapport.py",
-            ["--entree", rapport_entree, "--sortie", sortie_nettoyee, "--no-open", "--non-trouves-out", tmp_nt],
+            [
+                "--entree", rapport_entree,
+                "--sortie", sortie_nettoyee,
+                "--no-open",
+                "--non-trouves-out", tmp_nt,
+                "--exclus-out", sortie_exclus,
+            ],
         )
         stats_etapes["ok" if ok else "err"] += 1
         journaux_pages[p].append(("Nettoyage rapport (passe 1)", ok, dt, out))
@@ -282,9 +298,15 @@ def main():
                 for p in pages_valides:
                     rapport_entree = MODELE_RAPPORT_ENTREE.format(page=p)
                     sortie_nettoyee = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-{p}.txt")
+                    sortie_exclus = os.path.join(DOSSIER_SORTIES, f"exclus-a-remettre-nouveau-{p}.txt")
                     ok2, out2, dt2 = lancer_script(
                         "nettoyer-rapport.py",
-                        ["--entree", rapport_entree, "--sortie", sortie_nettoyee, "--no-open"],
+                        [
+                            "--entree", rapport_entree,
+                            "--sortie", sortie_nettoyee,
+                            "--no-open",
+                            "--exclus-out", sortie_exclus,
+                        ],
                     )
                     stats_etapes["ok" if ok2 else "err"] += 1
                     journaux_pages[p].append(("Re-nettoyage rapport (passe 2)", ok2, dt2, out2))
@@ -299,6 +321,7 @@ def main():
     for p in pages_valides:
         rapport_entree = MODELE_RAPPORT_ENTREE.format(page=p)
         sortie_nettoyee = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-{p}.txt")
+        sortie_exclus = os.path.join(DOSSIER_SORTIES, f"exclus-a-remettre-nouveau-{p}.txt")
         fichiers_a_ouvrir.append(sortie_nettoyee)
 
         for etape in ETAPES_PAR_PAGE:
@@ -306,8 +329,17 @@ def main():
                 continue
 
             req_fichier = etape.get("si_existe")
-            if req_fichier and not os.path.isfile(req_fichier):
-                continue
+            if req_fichier:
+                req_resolu = req_fichier.format(
+                    page=p,
+                    rapport=rapport_entree,
+                    nettoye=sortie_nettoyee,
+                    exclus=sortie_exclus,
+                    revenu=FICHIER_REVENU,
+                    dossier=DOSSIER_SORTIES,
+                )
+                if not os.path.isfile(req_resolu):
+                    continue
 
             sortie_fichier = None
             if etape.get("sortie"):
@@ -318,6 +350,7 @@ def main():
                     page=p,
                     rapport=rapport_entree,
                     nettoye=sortie_nettoyee,
+                    exclus=sortie_exclus,
                     revenu=FICHIER_REVENU,
                     sortie=sortie_fichier or "",
                     dossier=DOSSIER_SORTIES,
