@@ -1,4 +1,3 @@
-
 import os
 import time
 import random
@@ -13,17 +12,17 @@ from histo import enregistrer_publication
 # 1 = Anciens uniquement  (ancien = 1)
 # 2 = Tout le monde       (anciens, puis revenus, puis nouveaux limités à 30)
 # 3 = Revenus uniquement  (ancien = 0 et revenu = 1), sans limite
-ancien = 0
+ancien = 1
+PAGE_A_PUBLIER = "bmga"            # None = toutes les pages (utilisé quand mode_parallele = 0)
+mode_parallele = 1                 # 1 = utilise liste-pages-mode-parallele.txt | 0 = mode PAGE_A_PUBLIER
+attendre_page_lente = 1            # 1 = attend la fin de pause pour finir les pages sautées | 0 = libère la console sans attendre
 
 DB_PATH = "bm.db"
 VERSION = "v27.0"
 RAFALE_NOUVEAUX = 30               # nombre maximum de nouveaux publiés par jour
 VERIFIER_CRENEAU_06H_14H = False   # Mets True pour bloquer en dehors de 06h00 - 14h00
-PAGE_A_PUBLIER = "tmcg"            # None = toutes les pages (utilisé quand mode_parallele = 0)
-attendre_page_lente = 1            # 0 = pas le temps d'attendre (libère la console) | 1 = attend la fin de la pause puis publie
 
-# Mode parallèle (publie en même temps sur toutes les pages à '= 1' dans liste-pages-mode-parallele.txt)
-mode_parallele = 0                # 1 = mode parallèle activé | 0 = fonctionnement normal
+# Fichier des pages actives (les pages à '= 1')
 FICHIER_PAGES_PARALLELE = "liste-pages-mode-parallele.txt"
 
 # Pause aléatoire entre chaque artiste (en secondes)
@@ -35,6 +34,8 @@ FICHIER_PAGES_LENTES = "robot-publier-pages-lente.txt"
 nombre_posts_lente = 10            # nombre de posts avant pause longue (tu pourras mettre 5 ou 7)
 pause_lente_min = 5                # pause longue minimum (en minutes, ex: 10)
 pause_lente_max = 10               # pause longue maximum (en minutes, ex: 20)
+page_par_page = 1                  # 1 = finit une page avant la suivante (saute si en pause, puis y revient) | 0 = tout en même temps (threads)
+
 # ==============================================================
 
 if ancien not in (0, 1, 2, 3):
@@ -43,6 +44,8 @@ if attendre_page_lente not in (0, 1):
     raise SystemExit("❌ 'attendre_page_lente' doit valoir 0 ou 1.")
 if mode_parallele not in (0, 1):
     raise SystemExit("❌ 'mode_parallele' doit valoir 0 ou 1.")
+if page_par_page not in (0, 1):
+    raise SystemExit("❌ 'page_par_page' doit valoir 0 ou 1.")
 
 db_lock = threading.Lock()
 print_lock = threading.Lock()
@@ -76,12 +79,12 @@ def charger_pages_lentes(chemin):
 def charger_pages_paralleles(chemin, cur):
     toutes_pages = [r[0] for r in cur.execute("SELECT page_code FROM pages ORDER BY rowid ASC").fetchall()]
     if not os.path.isfile(chemin):
-        lignes = ["# Mets '= 1' pour publier en parallèle sur la page, '= 0' pour ignorer\n"]
+        lignes = ["# Mets '= 1' pour publier sur la page, '= 0' pour ignorer\n"]
         for pc in toutes_pages:
             lignes.append(f"{pc} = 0")
         with open(chemin, "w", encoding="utf-8") as f:
             f.write("\n".join(lignes) + "\n")
-        print(f"📝 '{chemin}' créé avec tes pages (= 0). Mets '= 1' sur celles à lancer en parallèle.")
+        print(f"📝 '{chemin}' créé avec tes pages (= 0). Mets '= 1' sur celles à publier.")
         return []
 
     pages_actives = []
@@ -259,7 +262,30 @@ def choisir_contenu_et_phrase(cur, art_id, dernier_contenu_id, table_phrases):
     return ct_choisi, ph_choisie, None
 
 
-def traiter_page(page_code, aujourdhui, pages_lentes, est_parallele, resultats):
+def libelle_mode(mode_ancien):
+    if mode_ancien == 0:
+        return "NOUVEAUX"
+    if mode_ancien == 1:
+        return "ANCIENS"
+    if mode_ancien == 2:
+        return "TOUS"
+    return "REVENUS"
+
+
+def traiter_page(
+    page_code,
+    aujourdhui,
+    pages_lentes,
+    est_parallele,
+    resultats,
+    sauter_si_pause=False,
+    est_reprise=False,
+    etiquette_position="",
+    quitter_sur_368=None,
+):
+    if quitter_sur_368 is None:
+        quitter_sur_368 = not est_parallele
+
     pref = page_code if est_parallele else ""
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
@@ -270,15 +296,19 @@ def traiter_page(page_code, aujourdhui, pages_lentes, est_parallele, resultats):
     fait = 0
     total = 0
     statut = "OK"
+    a_reprendre = False
+    pause_fin = None
+    cle_resultat = page_code.lower()
 
     try:
         page = cur.execute("SELECT * FROM pages WHERE LOWER(page_code) = LOWER(?)", (page_code,)).fetchone()
         if not page:
             log_msg(f"⚠️ Page '{page_code}' introuvable dans la table 'pages'.", pref)
             statut = "introuvable"
-            return
+            return {"page_code": page_code, "publies_tour": 0, "a_reprendre": False, "pause_fin": None}
 
         page_code = page["page_code"]
+        cle_resultat = page_code.lower()
         pref = page_code if est_parallele else ""
         page_id = page["page_id"]
         token = page["access_token"]
@@ -290,50 +320,34 @@ def traiter_page(page_code, aujourdhui, pages_lentes, est_parallele, resultats):
         est_page_lente = page_code.lower() in pages_lentes
 
         tag_lente = " 🐢 [PAGE LENTE]" if est_page_lente else ""
-        log_msg(f"\n================ PAGE : {page['nom_page']} ({page_code}) [table: {table_phrases}]{tag_lente} ================", pref)
+        tag_reprise = "🔁 REPRISE " if est_reprise else "📄 "
+        tag_pos = f"[{etiquette_position}] " if etiquette_position else ""
+        log_msg(
+            f"\n========================================================================\n"
+            f"{tag_reprise}{tag_pos}PAGE : {page['nom_page']} ({page_code}) — {libelle_mode(ancien)} [table: {table_phrases}]{tag_lente}\n"
+            f"========================================================================",
+            pref
+        )
 
         if not cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_phrases,)).fetchone():
             log_msg(f"⚠️ Table de phrases '{table_phrases}' introuvable pour '{page_code}' — page ignorée.", pref)
             statut = "table_absente"
-            return
+            return {"page_code": page_code, "publies_tour": 0, "a_reprendre": False, "pause_fin": None}
 
         if est_page_lente:
             log_msg(
                 f"⚙️ Règles page lente : {nombre_posts_lente} posts max par salve, "
-                f"puis pause forcée en BD de {pause_lente_min} à {pause_lente_max} min "
-                f"(aussi après les nouveaux et après les anciens).",
+                f"puis pause forcée en BD de {pause_lente_min} à {pause_lente_max} min.",
                 pref
             )
 
         if not token or token.startswith("COLLE_") or len(token) < 50:
             log_msg(f"⚠️ Token invalide ou manquant pour {page['nom_page']} — page ignorée.", pref)
             statut = "token_invalide"
-            return
+            return {"page_code": page_code, "publies_tour": 0, "a_reprendre": False, "pause_fin": None}
 
-        # Vérifie la pause forcée en BD avant de publier sur cette page
-        dt_pause = lire_pause_jusqua(page["pause_jusqua"])
-        if dt_pause and dt_pause > datetime.now():
-            reste_sec = int((dt_pause - datetime.now()).total_seconds()) + 1
-            mins, secs = divmod(reste_sec, 60)
-            if attendre_page_lente == 0:
-                log_msg(
-                    f"🛑 Page '{page_code}' en PAUSE FORCÉE jusqu'à {dt_pause.strftime('%H:%M:%S')} "
-                    f"(encore {mins}m {secs:02d}s). Console libérée !",
-                    pref
-                )
-                statut = f"en_pause (jusqu'à {dt_pause.strftime('%H:%M:%S')})"
-                return
-            else:
-                log_msg(
-                    f"⏳ Page '{page_code}' en pause forcée jusqu'à {dt_pause.strftime('%H:%M:%S')} "
-                    f"— attente automatique de {mins}m {secs:02d}s...",
-                    pref
-                )
-                time.sleep(reste_sec)
-                effacer_pause_bd(cur, conn, page_code)
-        elif dt_pause:
-            effacer_pause_bd(cur, conn, page_code)
-
+        # Récupération de la liste d'artistes AVANT d'attendre une éventuelle pause
+        # (évite d'attendre inutilement si la page n'a plus rien à publier aujourd'hui)
         if ancien == 0:
             filtre_mode = "AND ancien = 0 AND COALESCE(revenu, 0) = 0"
         elif ancien == 1:
@@ -373,12 +387,49 @@ def traiter_page(page_code, aujourdhui, pages_lentes, est_parallele, resultats):
         artistes = fideles_a_publier + revenus_a_publier + nouveaux_dispo[:reste]
 
         total = fait + len(artistes)
-        log_msg(f"📊 Progression de départ (ancien={ancien}) : [{fait}/{total}]", pref)
+        log_msg(f"📊 Progression ({libelle_mode(ancien)}, ancien={ancien}) : [{fait}/{total}]", pref)
+
+        dt_pause = lire_pause_jusqua(page["pause_jusqua"])
 
         if not artistes:
+            if dt_pause and dt_pause <= datetime.now():
+                effacer_pause_bd(cur, conn, page_code)
             log_msg(f"✅ Rien à publier sur cette page aujourd'hui ({aujourdhui}).", pref)
             statut = "rien_a_publier"
-            return
+            return {"page_code": page_code, "publies_tour": 0, "a_reprendre": False, "pause_fin": None}
+
+        # Vérifie la pause forcée en BD avant de publier sur cette page
+        if dt_pause and dt_pause > datetime.now():
+            reste_sec = int((dt_pause - datetime.now()).total_seconds()) + 1
+            mins, secs = divmod(reste_sec, 60)
+            if sauter_si_pause:
+                log_msg(
+                    f"⏭️ Page '{page_code}' en PAUSE jusqu'à {dt_pause.strftime('%H:%M:%S')} "
+                    f"(encore {mins}m {secs:02d}s) — on saute d'abord pour faire les autres pages !",
+                    pref
+                )
+                statut = f"en_pause (jusqu'à {dt_pause.strftime('%H:%M:%S')})"
+                a_reprendre = True
+                pause_fin = dt_pause
+                return {"page_code": page_code, "publies_tour": 0, "a_reprendre": True, "pause_fin": dt_pause}
+            elif attendre_page_lente == 0:
+                log_msg(
+                    f"🛑 Page '{page_code}' en PAUSE FORCÉE jusqu'à {dt_pause.strftime('%H:%M:%S')} "
+                    f"(encore {mins}m {secs:02d}s). Console libérée !",
+                    pref
+                )
+                statut = f"en_pause (jusqu'à {dt_pause.strftime('%H:%M:%S')})"
+                return {"page_code": page_code, "publies_tour": 0, "a_reprendre": False, "pause_fin": dt_pause}
+            else:
+                log_msg(
+                    f"⏳ Page '{page_code}' en pause forcée jusqu'à {dt_pause.strftime('%H:%M:%S')} "
+                    f"— attente automatique de {mins}m {secs:02d}s...",
+                    pref
+                )
+                time.sleep(reste_sec)
+                effacer_pause_bd(cur, conn, page_code)
+        elif dt_pause:
+            effacer_pause_bd(cur, conn, page_code)
 
         publies_salve = 0
 
@@ -405,7 +456,19 @@ def traiter_page(page_code, aujourdhui, pages_lentes, est_parallele, resultats):
                 attente_sec = random.randint(pause_lente_min * 60, pause_lente_max * 60)
                 dt_fin = enregistrer_pause_bd(cur, conn, page_code, attente_sec)
                 mins, secs = divmod(attente_sec, 60)
-                if attendre_page_lente == 0:
+                if sauter_si_pause:
+                    log_msg(
+                        f"\n☕ Salve de {publies_salve} posts terminée sur '{page_code}'. "
+                        f"Pause enregistrée en BD : {mins}m {secs:02d}s (jusqu'à {dt_fin.strftime('%H:%M:%S')}). "
+                        f"⏭️ On saute aux autres pages en attendant !",
+                        pref
+                    )
+                    publies_salve = 0
+                    statut = f"pause_salve (jusqu'à {dt_fin.strftime('%H:%M:%S')})"
+                    a_reprendre = True
+                    pause_fin = dt_fin
+                    break
+                elif attendre_page_lente == 0:
                     log_msg(
                         f"\n☕ Salve de {publies_salve} posts terminée sur '{page_code}'. "
                         f"Pause enregistrée en BD : {mins}m {secs:02d}s (bloqué jusqu'à {dt_fin.strftime('%H:%M:%S')}). "
@@ -452,7 +515,7 @@ def traiter_page(page_code, aujourdhui, pages_lentes, est_parallele, resultats):
                 publies_salve += 1
                 publies_session += 1
 
-                log_msg(f"[{fait}/{total}]\n✅ SUCCÈS ! Publié sur Facebook (ID : {post_id}) — marqué fait pour le {aujourdhui}", pref)
+                log_msg(f"[{fait}/{total}] ✅ SUCCÈS ! Publié sur Facebook (ID : {post_id}) — marqué fait pour le {aujourdhui}", pref)
 
                 if idx < len(artistes) - 1 and not (est_page_lente and publies_salve >= nombre_posts_lente):
                     pause_sec = random.randint(PAUSE_ENTRE_POSTS_MIN, PAUSE_ENTRE_POSTS_MAX)
@@ -468,18 +531,19 @@ def traiter_page(page_code, aujourdhui, pages_lentes, est_parallele, resultats):
                         log_msg(f"🔒 Pause forcée enregistrée en BD jusqu'à {dt_fin.strftime('%H:%M:%S')}.", pref)
                     log_msg("🛑 Facebook a bloqué temporairement la page (spam). Arrêt sur cette page. Réessaie plus tard.", pref)
                     statut = "bloque_368"
-                    if not est_parallele:
+                    a_reprendre = False
+                    if quitter_sur_368:
                         raise SystemExit
-                    return
+                    return {"page_code": page_code, "publies_tour": publies_session, "a_reprendre": False, "pause_fin": None}
 
-        # Pause forcée enregistrée en BD à la fin de la salve (après nouveaux, anciens, etc.)
+        # Pause forcée enregistrée en BD à la fin de la salve (page terminée pour cette session)
         if est_page_lente and publies_salve > 0:
             attente_sec = random.randint(pause_lente_min * 60, pause_lente_max * 60)
             dt_fin = enregistrer_pause_bd(cur, conn, page_code, attente_sec)
             mins, secs = divmod(attente_sec, 60)
             log_msg(
-                f"\n🔒 Pause de fin de salve enregistrée en BD pour '{page_code}' : "
-                f"{mins}m {secs:02d}s (bloqué jusqu'à {dt_fin.strftime('%H:%M:%S')}) — console libérée !",
+                f"\n🔒 Page '{page_code}' terminée ! Pause de fin enregistrée en BD : "
+                f"{mins}m {secs:02d}s (bloqué jusqu'à {dt_fin.strftime('%H:%M:%S')}).",
                 pref
             )
 
@@ -487,12 +551,111 @@ def traiter_page(page_code, aujourdhui, pages_lentes, est_parallele, resultats):
         session.close()
         conn.close()
         with db_lock:
-            resultats[page_code] = {
-                "publies": publies_session,
+            ancien_res = resultats.get(cle_resultat)
+            publies_cumules = (ancien_res["publies"] if ancien_res else 0) + publies_session
+            resultats[cle_resultat] = {
+                "page_code": page_code,
+                "publies": publies_cumules,
                 "fait": fait,
                 "total": total,
                 "statut": statut,
             }
+
+    return {
+        "page_code": page_code,
+        "publies_tour": publies_session,
+        "a_reprendre": a_reprendre,
+        "pause_fin": pause_fin,
+    }
+
+
+def afficher_bilan(titre, pages_cibles, resultats):
+    print(f"\n=== 📊 {titre} ===")
+    for pc in pages_cibles:
+        info = resultats.get(pc.lower())
+        if info:
+            print(
+                f"  - {info['page_code']} : +{info['publies']} publié(s) | "
+                f"[{info['fait']}/{info['total']}] | statut : {info['statut']}"
+            )
+
+
+def executer_page_par_page(pages_cibles, aujourdhui, pages_lentes):
+    print(
+        f"📋 MODE PAGE PAR PAGE ACTIVÉ ({libelle_mode(ancien)}, ancien={ancien}) "
+        f"-> Ordre : {', '.join(pages_cibles)}"
+    )
+    file_attente = list(pages_cibles)
+    pauses_en_cours = {}  # cle lowercase -> datetime fin de pause
+    resultats = {}
+    premier_passage = True
+
+    while file_attente:
+        a_reprendre_tour = []
+        nb_tour = len(file_attente)
+
+        for idx, pc in enumerate(file_attente, start=1):
+            etiquette = f"{idx}/{nb_tour}" if nb_tour > 1 else ""
+            res = traiter_page(
+                pc,
+                aujourdhui,
+                pages_lentes,
+                est_parallele=False,
+                resultats=resultats,
+                sauter_si_pause=True,
+                est_reprise=(not premier_passage),
+                etiquette_position=etiquette,
+                quitter_sur_368=False,
+            )
+            cle = pc.lower()
+            if res["a_reprendre"]:
+                a_reprendre_tour.append(pc)
+                if res["pause_fin"]:
+                    pauses_en_cours[cle] = res["pause_fin"]
+            else:
+                pauses_en_cours.pop(cle, None)
+
+        premier_passage = False
+        file_attente = a_reprendre_tour
+
+        if not file_attente:
+            break
+
+        # S'il y a au moins une page dont la pause est déjà finie, on la reprend tout de suite
+        maintenant_loop = datetime.now()
+        pretes = [
+            pc for pc in file_attente
+            if pauses_en_cours.get(pc.lower()) is None or pauses_en_cours[pc.lower()] <= maintenant_loop
+        ]
+        if pretes:
+            file_attente = pretes + [pc for pc in file_attente if pc not in pretes]
+            continue
+
+        # Toutes les pages restantes sont encore en pause
+        if attendre_page_lente == 0:
+            print(
+                f"\n🛑 Pages encore en pause ({', '.join(file_attente)}) et attendre_page_lente = 0 "
+                f"— console libérée !"
+            )
+            break
+
+        pc_bientot = min(file_attente, key=lambda p: pauses_en_cours[p.lower()])
+        dt_fin = pauses_en_cours[pc_bientot.lower()]
+        reste_sec = max(1, int((dt_fin - datetime.now()).total_seconds()) + 1)
+        mins, secs = divmod(reste_sec, 60)
+        autres = [p for p in file_attente if p != pc_bientot]
+        info_autres = f" (restent aussi en pause : {', '.join(autres)})" if autres else ""
+
+        print(
+            f"\n⏳ Toutes les autres pages sont traitées !\n"
+            f"   Attente de {mins}m {secs:02d}s pour reprendre '{pc_bientot}' "
+            f"(fin de pause à {dt_fin.strftime('%H:%M:%S')}){info_autres}..."
+        )
+        time.sleep(reste_sec)
+        file_attente = [pc_bientot] + autres
+
+    afficher_bilan(f"BILAN PAGE PAR PAGE ({libelle_mode(ancien)})", pages_cibles, resultats)
+    print(f"\n🏁 Cycle page par page terminé sur {', '.join(pages_cibles)} ")
 
 
 def lancer_robot():
@@ -505,7 +668,7 @@ def lancer_robot():
 
     pages_lentes = charger_pages_lentes(FICHIER_PAGES_LENTES)
 
-    # Préparation unique des colonnes BD avant de lancer les threads
+    # Préparation unique des colonnes BD avant de lancer les traitements
     conn_init = sqlite3.connect(DB_PATH, timeout=30)
     cur_init = conn_init.cursor()
 
@@ -527,6 +690,11 @@ def lancer_robot():
             print(f"⚠️ Aucune page avec '= 1' dans '{FICHIER_PAGES_PARALLELE}'.")
             return
 
+        if page_par_page == 1:
+            executer_page_par_page(pages_cibles, aujourdhui, pages_lentes)
+            return
+
+        # Ancien mode tout en même temps (threads) quand page_par_page = 0
         print(f"⚡ MODE PARALLÈLE ACTIVÉ (ancien={ancien}) -> Pages lancées ensemble : {', '.join(pages_cibles)}")
         resultats = {}
         threads = []
@@ -544,23 +712,11 @@ def lancer_robot():
         for t in threads:
             t.join()
 
-        print("\n=== 📊 BILAN MODE PARALLÈLE ===")
-        for pc in pages_cibles:
-            info = resultats.get(pc)
-            if not info:
-                for k, v in resultats.items():
-                    if k.lower() == pc.lower():
-                        info = v
-                        break
-            if info:
-                print(
-                    f"  - {pc} : +{info['publies']} publié(s) | "
-                    f"[{info['fait']}/{info['total']}] | statut : {info['statut']}"
-                )
+        afficher_bilan("BILAN MODE PARALLÈLE", pages_cibles, resultats)
         print(f"\n🏁 Cycle parallèle terminé sur {', '.join(pages_cibles)} ")
         return
 
-    # Mode normal (séquentiel)
+    # Mode normal (PAGE_A_PUBLIER ou toutes les pages)
     if PAGE_A_PUBLIER:
         pages_cibles = [r[0] for r in cur_init.execute("SELECT page_code FROM pages WHERE page_code = ?", (PAGE_A_PUBLIER,)).fetchall()]
     else:
@@ -571,24 +727,17 @@ def lancer_robot():
         print("⚠️ Aucune page trouvée dans la table 'pages'.")
         return
 
+    if len(pages_cibles) > 1 and page_par_page == 1:
+        executer_page_par_page(pages_cibles, aujourdhui, pages_lentes)
+        return
+
     resultats = {}
     for pc in pages_cibles:
         traiter_page(pc, aujourdhui, pages_lentes, False, resultats)
 
-    if PAGE_A_PUBLIER:
-        cible_str = f" sur {PAGE_A_PUBLIER}"
-    elif pages_cibles:
-        cible_str = f" sur {', '.join(pages_cibles)}"
-    else:
-        cible_str = ""
+    cible_str = f" sur {PAGE_A_PUBLIER}" if PAGE_A_PUBLIER else f" sur {', '.join(pages_cibles)}"
     print(f"\n🏁 Cycle de publication terminé{cible_str} ")
 
 
 if __name__ == "__main__":
     lancer_robot()
-
-
-
-
-
-

@@ -28,8 +28,25 @@ if ancien not in (0, 1, 2):
 if simulation not in (0, 1):
     raise SystemExit("❌ 'simulation' doit valoir 1 (simulation) ou 0 (pas de simulation).")
 
+
+def assurer_colonnes_likes(cur, conn):
+    cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+    modif = False
+    if "likes" not in cols:
+        cur.execute("ALTER TABLE artistes ADD COLUMN likes INTEGER DEFAULT 0")
+        cur.execute("UPDATE artistes SET likes = 2 WHERE serieux = 1 AND ancien = 1")
+        modif = True
+    if "dernier_like_date" not in cols:
+        cur.execute("ALTER TABLE artistes ADD COLUMN dernier_like_date TEXT DEFAULT ''")
+        modif = True
+    if modif:
+        conn.commit()
+
+
 conn = sqlite3.connect(DB_PATH)
 cur = conn.cursor()
+
+assurer_colonnes_likes(cur, conn)
 
 if not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (page_code,)).fetchone():
     conn.close()

@@ -2,15 +2,19 @@ import argparse
 import re
 import sqlite3
 import unicodedata
+from datetime import datetime
 
 DB_PATH = "bm.db"
 FICHIER_LISTE = "mettre-nouveau.txt"
 
 # ======================= CONFIG =======================
-page_code = 0           # page cible (ex: "bmfr", ou 0 pour laisser chaque artiste sur sa page actuelle)
+page_code = 0               # page cible (ex: "bmfr", ou 0 pour laisser chaque artiste sur sa page actuelle)
 serieux = 1
 ancien = 0
-simulation = 0          # 1 = simulation (affiche sans modifier) | 0 = modifie vraiment la BD
+simulation = 0              # 1 = simulation (affiche sans modifier) | 0 = modifie vraiment la BD
+incrementer_likes = 0       # 1 = incrémente likes (pour nettoyer-rapport-nouveaux) | 0 = remet likes à 0 (exclus / revenu)
+reinit_absents = 0          # 1 = remet likes=0 aux absents (serieux=0) sur page_code | 0 = non
+marquer_like_aujourdhui = 0 # 1 = garde dernier_like_date=aujourd'hui même avec likes=0 (pour exclus du jour) | 0 = vide
 # ======================================================
 
 parser = argparse.ArgumentParser(add_help=False)
@@ -18,6 +22,9 @@ parser.add_argument("--liste")
 parser.add_argument("--page")
 parser.add_argument("--filtre-section")
 parser.add_argument("--simulation", type=int)
+parser.add_argument("--incrementer-likes", type=int)
+parser.add_argument("--reinit-absents", type=int)
+parser.add_argument("--marquer-like-aujourdhui", action="store_true")
 args, _ = parser.parse_known_args()
 
 if args.liste:
@@ -26,11 +33,21 @@ if args.page is not None:
     page_code = args.page
 if args.simulation is not None:
     simulation = args.simulation
+if args.incrementer_likes is not None:
+    incrementer_likes = args.incrementer_likes
+if args.reinit_absents is not None:
+    reinit_absents = args.reinit_absents
+if args.marquer_like_aujourdhui:
+    marquer_like_aujourdhui = 1
 
 filtre_section = args.filtre_section.strip().lower() if args.filtre_section else None
 
 if simulation not in (0, 1):
     raise SystemExit("❌ 'simulation' doit valoir 1 (simulation) ou 0 (pas de simulation).")
+if incrementer_likes not in (0, 1):
+    raise SystemExit("❌ 'incrementer-likes' doit valoir 1 ou 0.")
+if reinit_absents not in (0, 1):
+    raise SystemExit("❌ 'reinit-absents' doit valoir 1 ou 0.")
 
 page_cible = None if page_code in (0, None, "", "0") else str(page_code).strip()
 
@@ -44,6 +61,20 @@ MOTIF_ID_SURNOM = re.compile(
 )
 MOTIF_LIGNE_RESUME = re.compile(r"^-\s*Artistes avec\b.*:\s*\d+\s*$", re.IGNORECASE)
 MOTIF_ENTETE_RAPPORT = re.compile(r"^.+,\s*\d+\s*artistes?\s*$", re.IGNORECASE)
+
+
+def assurer_colonnes_likes(cur, conn):
+    cols_art = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+    modif = False
+    if "likes" not in cols_art:
+        cur.execute("ALTER TABLE artistes ADD COLUMN likes INTEGER DEFAULT 0")
+        cur.execute("UPDATE artistes SET likes = 2 WHERE serieux = 1 AND ancien = 1")
+        modif = True
+    if "dernier_like_date" not in cols_art:
+        cur.execute("ALTER TABLE artistes ADD COLUMN dernier_like_date TEXT DEFAULT ''")
+        modif = True
+    if modif:
+        conn.commit()
 
 
 def nettoyer_texte(texte):
@@ -283,9 +314,13 @@ if filtre_section:
         print(f"ℹ️ Aucun revenu dans '{FICHIER_LISTE}' pour '{filtre_section}'.")
         raise SystemExit(0)
 
+aujourdhui = datetime.now().strftime("%d-%m-%Y")
+
 conn = sqlite3.connect(DB_PATH)
 conn.row_factory = sqlite3.Row
 cur = conn.cursor()
+
+assurer_colonnes_likes(cur, conn)
 
 cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
 a_surnom = "surnom" in cols
@@ -402,18 +437,37 @@ for e in entrees:
             )
             continue
 
+    likes_act = int(art["likes"] or 0)
+    dernier_like = (art["dernier_like_date"] or "").strip()
+
+    if incrementer_likes == 1:
+        if art["ancien"] == 1 and art["serieux"] == 1:
+            # Sécurité : déjà traité comme ancien=1, on ne rétrograde pas
+            deja_nouveaux.append(f"{art['nom']} ({art_id}) [{art['page_code']}] (déjà ancien=1, ignoré)")
+            continue
+        if dernier_like == aujourdhui:
+            nouveau_likes = likes_act
+        else:
+            nouveau_likes = likes_act + 1
+        nouvelle_date_like = aujourdhui
+    else:
+        # Mode exclus / revenu / manuel : remet toujours à likes = 0
+        nouveau_likes = 0
+        nouvelle_date_like = aujourdhui if marquer_like_aujourdhui == 1 else ""
+
     cible_page = cible_attendue if cible_attendue is not None else art["page_code"]
     change_page = (art["page_code"] != cible_page)
     change_statut = (art["serieux"] != serieux or art["ancien"] != ancien)
+    change_likes = (nouveau_likes != likes_act or nouvelle_date_like != dernier_like)
 
-    if not change_page and not change_statut:
-        deja_nouveaux.append(f"{art['nom']} ({art_id}) [{art['page_code']}]")
+    if not change_page and not change_statut and not change_likes:
+        deja_nouveaux.append(f"{art['nom']} ({art_id}) [{art['page_code']}] (likes={likes_act})")
         continue
 
     if not simulation:
         cur.execute(
-            "UPDATE artistes SET page_code = ?, serieux = ?, ancien = ? WHERE id = ?",
-            (cible_page, serieux, ancien, art_id),
+            "UPDATE artistes SET page_code = ?, serieux = ?, ancien = ?, likes = ?, dernier_like_date = ? WHERE id = ?",
+            (cible_page, serieux, ancien, nouveau_likes, nouvelle_date_like, art_id),
         )
         if change_page:
             for t in autres_tables:
@@ -423,28 +477,50 @@ for e in entrees:
         if a_ecriture and e["ecriture"] != "0" and (not art["ecriture"] or art["ecriture"] == "0"):
             cur.execute("UPDATE artistes SET ecriture = ? WHERE id = ?", (e["ecriture"], art_id))
 
+    if incrementer_likes == 1:
+        info_likes = f" (likes: {likes_act} -> {nouveau_likes})" if nouveau_likes != likes_act else f" (likes={nouveau_likes})"
+    else:
+        info_likes = f" (likes: {likes_act} -> 0)" if likes_act != 0 else " (likes=0)"
+
     note_ancien = " (était ancien=1 -> remis nouveau)" if art["ancien"] == 1 else ""
     if change_page:
-        deplaces.append(f"{art['nom']} ({art_id}) : {art['page_code']} -> {cible_page} (serieux=1, ancien=0)")
-    modifies.append(f"{art['nom']} ({art_id}) [{cible_page}]{note_ancien}")
+        deplaces.append(f"{art['nom']} ({art_id}) : {art['page_code']} -> {cible_page} (serieux=1, ancien=0{info_likes})")
+    modifies.append(f"{art['nom']} ({art_id}) [{cible_page}]{info_likes}{note_ancien}")
+
+nb_reinit = 0
+if reinit_absents == 1 and page_cible is not None:
+    if simulation:
+        nb_reinit = cur.execute(
+            """
+            SELECT COUNT(*) FROM artistes
+            WHERE page_code = ? AND serieux = 0
+              AND (COALESCE(likes, 0) != 0 OR COALESCE(dernier_like_date, '') != '')
+            """,
+            (page_cible,),
+        ).fetchone()[0]
+    else:
+        cur.execute(
+            """
+            UPDATE artistes
+            SET likes = 0, dernier_like_date = ''
+            WHERE page_code = ? AND serieux = 0
+              AND (COALESCE(likes, 0) != 0 OR COALESCE(dernier_like_date, '') != '')
+            """,
+            (page_cible,),
+        )
+        nb_reinit = cur.rowcount
 
 if not simulation:
     conn.commit()
 
-nb_nouveaux = None
-if page_cible is not None:
-    nb_nouveaux = cur.execute(
-        "SELECT COUNT(*) FROM artistes WHERE page_code = ? AND serieux = 1 AND ancien = 0",
-        (page_cible,),
-    ).fetchone()[0]
-
 conn.close()
 
 # ============================ RAPPORT ============================
+mode_txt = "incrément likes" if incrementer_likes == 1 else "likes=0"
 if page_cible is not None:
-    print(f"{'🧪 SIMULATION - ' if simulation else ''}Page : {page_cible} | serieux = {serieux} | ancien = {ancien}\n")
+    print(f"{'🧪 SIMULATION - ' if simulation else ''}Page : {page_cible} | serieux = {serieux} | ancien = {ancien} | {mode_txt}\n")
 else:
-    print(f"{'🧪 SIMULATION - ' if simulation else ''}serieux = {serieux} | ancien = {ancien}\n")
+    print(f"{'🧪 SIMULATION - ' if simulation else ''}serieux = {serieux} | ancien = {ancien} | {mode_txt}\n")
 
 print(f"🆕 {len(modifies)} artiste(s) {'qui seraient passés' if simulation else 'passés'} en nouveau :")
 for m in modifies:
@@ -456,9 +532,12 @@ if deplaces:
         print(f"  ➡️ {d}")
 
 if deja_nouveaux:
-    print(f"\nℹ️ {len(deja_nouveaux)} déjà en nouveau (serieux=1, ancien=0) :")
+    print(f"\nℹ️ {len(deja_nouveaux)} déjà à jour en nouveau (serieux=1, ancien=0) :")
     for d in deja_nouveaux:
         print(f"  - {d}")
+
+if reinit_absents == 1 and page_cible is not None:
+    print(f"\n🔄 {nb_reinit} artiste(s) absent(s) du rapport sur '{page_cible}' {'seraient réinitialisés' if simulation else 'réinitialisés'} à likes = 0.")
 
 if introuvables:
     print(f"\n🔎 {len(introuvables)} INTROUVABLE(S) dans la base (utilise ajouter-artistes.py s'ils sont inexistants) :")
@@ -469,7 +548,3 @@ if incoherences:
     print(f"\n⚠️ {len(incoherences)} incohérence(s) à vérifier :")
     for i in incoherences:
         print(f"  - {i}")
-
-if page_cible is not None:
-    note = " (avant application, simulation)" if simulation else ""
-    # print(f"\n👥 Nouveaux sur '{page_cible}' : {nb_nouveaux}{note}")

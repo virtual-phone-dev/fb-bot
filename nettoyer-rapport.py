@@ -4,14 +4,15 @@ import os
 import re
 import sqlite3
 import subprocess
-import sys
 import unicodedata
+from datetime import datetime
 
 DB_PATH = "bm.db"
 
 # ======================= CONFIG =======================
-FICHIER_ENTREE = "rapport bmfr.txt"   # ou passe un fichier en argument : python nettoyer-rapport.py "rapport bmcg.txt"
-FICHIER_SORTIE = "nettoyer-rapport.txt"
+FICHIER_ENTREE = "rapport bmfr.txt"               # ou passe un fichier en argument : python nettoyer-rapport.py "rapport bmcg.txt"
+FICHIER_SORTIE_ANCIENS = "nettoyer-rapport-anciens.txt"
+FICHIER_SORTIE_NOUVEAUX = "nettoyer-rapport-nouveaux.txt"
 OUVRIR_BLOC_NOTES = True
 # ======================================================
 
@@ -19,6 +20,7 @@ parser = argparse.ArgumentParser(add_help=False)
 parser.add_argument("fichier_pos", nargs="?")
 parser.add_argument("--entree")
 parser.add_argument("--sortie")
+parser.add_argument("--nouveaux-out")
 parser.add_argument("--no-open", action="store_true")
 parser.add_argument("--non-trouves-out")
 parser.add_argument("--exclus-out")
@@ -29,7 +31,16 @@ if args.entree:
 elif args.fichier_pos:
     FICHIER_ENTREE = args.fichier_pos
 if args.sortie:
-    FICHIER_SORTIE = args.sortie
+    FICHIER_SORTIE_ANCIENS = args.sortie
+    if not args.nouveaux_out:
+        dossier_sortie = os.path.dirname(args.sortie)
+        FICHIER_SORTIE_NOUVEAUX = (
+            os.path.join(dossier_sortie, "nettoyer-rapport-nouveaux.txt")
+            if dossier_sortie
+            else "nettoyer-rapport-nouveaux.txt"
+        )
+if args.nouveaux_out:
+    FICHIER_SORTIE_NOUVEAUX = args.nouveaux_out
 if args.no_open:
     OUVRIR_BLOC_NOTES = False
 
@@ -49,15 +60,33 @@ def cle_tri(texte):
     return sans_acc.replace("ø", "o")
 
 
+def assurer_colonnes_likes(cur, conn):
+    cols_art = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+    modif = False
+    if "likes" not in cols_art:
+        cur.execute("ALTER TABLE artistes ADD COLUMN likes INTEGER DEFAULT 0")
+        cur.execute("UPDATE artistes SET likes = 2 WHERE serieux = 1 AND ancien = 1")
+        modif = True
+    if "dernier_like_date" not in cols_art:
+        cur.execute("ALTER TABLE artistes ADD COLUMN dernier_like_date TEXT DEFAULT ''")
+        modif = True
+    if modif:
+        conn.commit()
+
+
 try:
     with open(FICHIER_ENTREE, "r", encoding="utf-8-sig") as f:
         lignes = [l.strip() for l in f.readlines() if l.strip()]
 except FileNotFoundError:
     raise SystemExit(f"❌ Fichier introuvable : '{FICHIER_ENTREE}'")
 
+aujourdhui = datetime.now().strftime("%d-%m-%Y")
+
 conn = sqlite3.connect(DB_PATH)
 conn.row_factory = sqlite3.Row
 cur = conn.cursor()
+
+assurer_colonnes_likes(cur, conn)
 
 cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
 a_surnom = "surnom" in cols
@@ -96,6 +125,8 @@ for a in artistes_rows:
 conn.close()
 
 artistes_valides = {}
+artistes_anciens = {}
+artistes_nouveaux = {}
 pages_ignorees = {}
 non_trouves = {}
 incoherences = []
@@ -155,6 +186,7 @@ for ligne in lignes:
             incoherences.append(
                 f"'{ligne}' trouvé via '{par}', mais son champ ecriture en BD est '{ecriture_bd}'."
             )
+
         if art["serieux"] == 0:
             exclus_revenus.append({
                 "nom_affiche": nom_affiche,
@@ -162,6 +194,19 @@ for ligne in lignes:
                 "id": art_id,
                 "page": art["page_code"],
             })
+        else:
+            likes_act = int(art["likes"] or 0)
+            dernier_like = (art["dernier_like_date"] or "").strip()
+            if dernier_like == aujourdhui:
+                est_pret_ancien = (likes_act >= 3)
+            else:
+                est_pret_ancien = (likes_act >= 2)
+
+            if est_pret_ancien:
+                artistes_anciens[art_id] = nom_affiche
+            else:
+                artistes_nouveaux[art_id] = nom_affiche
+
         if page_attendue and art["page_code"] != page_attendue:
             incoherences.append(
                 f"'{nom_affiche}' ({art_id}) est sur la page '{art['page_code']}' en BD (pas sur '{page_attendue}')."
@@ -169,12 +214,17 @@ for ligne in lignes:
 
     occurrences_noms.setdefault(art_id, set()).add(ligne)
 
-liste_triee = sorted(artistes_valides.values(), key=cle_tri)
-entete = f"{nom_rapport} , {len(liste_triee)} artiste{'s' if len(liste_triee) > 1 else ''}"
+liste_anciens = sorted(artistes_anciens.values(), key=cle_tri)
+entete_anciens = f"{nom_rapport} (anciens, likes >= 2) , {len(liste_anciens)} artiste{'s' if len(liste_anciens) > 1 else ''}"
+contenu_anciens = entete_anciens + "\n\n" + ("\n".join(liste_anciens) + "\n" if liste_anciens else "")
+with open(FICHIER_SORTIE_ANCIENS, "w", encoding="utf-8") as f:
+    f.write(contenu_anciens)
 
-contenu_sortie = entete + "\n\n" + "\n".join(liste_triee) + "\n"
-with open(FICHIER_SORTIE, "w", encoding="utf-8") as f:
-    f.write(contenu_sortie)
+liste_nouveaux = sorted(artistes_nouveaux.values(), key=cle_tri)
+entete_nouveaux = f"{nom_rapport} (nouveaux, likes = 0 ou 1) , {len(liste_nouveaux)} artiste{'s' if len(liste_nouveaux) > 1 else ''}"
+contenu_nouveaux = entete_nouveaux + "\n\n" + ("\n".join(liste_nouveaux) + "\n" if liste_nouveaux else "")
+with open(FICHIER_SORTIE_NOUVEAUX, "w", encoding="utf-8") as f:
+    f.write(contenu_nouveaux)
 
 if args.non_trouves_out:
     with open(args.non_trouves_out, "w", encoding="utf-8") as f:
@@ -190,8 +240,8 @@ if args.exclus_out:
         f.write("\n".join(lignes_exclus) + ("\n" if lignes_exclus else ""))
 
 # ============================ RAPPORT CONSOLE ============================
-print(f"✅ {entete}")
-print(f"📄 Résultat enregistré dans : {FICHIER_SORTIE}\n")
+print(f"✅ Anciens (likes >= 2)   : {len(liste_anciens)} -> {FICHIER_SORTIE_ANCIENS}")
+print(f"🆕 Nouveaux (likes 0 / 1) : {len(liste_nouveaux)} -> {FICHIER_SORTIE_NOUVEAUX}\n")
 
 if pages_ignorees:
     print(f"🏷️ Noms de tes pages ignorés ({sum(pages_ignorees.values())} ligne(s)) :")
@@ -215,7 +265,7 @@ if incoherences:
 
 if exclus_revenus:
     exclus_tries = sorted(exclus_revenus, key=lambda x: cle_tri(x["nom_affiche"]))
-    print(f"🔄 EXCLUS QUI ONT LIKÉ ({len(exclus_tries)}) — prêts à remettre en nouveau (serieux=1, ancien=0) :")
+    print(f"🔄 EXCLUS QUI ONT LIKÉ ({len(exclus_tries)}) — prêts à remettre en nouveau (serieux=1, ancien=0, likes=0) :")
     for ex in exclus_tries:
         print(f"   - {ex['nom_affiche']} (id: {ex['id']} | page: {ex['page']})")
     print("\n   📋 À copier-coller directement dans ajouter-artistes-revenue.txt :")
@@ -227,8 +277,9 @@ if not non_trouves and not incoherences and not exclus_revenus:
     print("✨ Aucune anomalie détectée.")
 
 if OUVRIR_BLOC_NOTES:
-    try:
-        subprocess.Popen(["notepad.exe", FICHIER_SORTIE])
-    except Exception:
-        if hasattr(os, "startfile"):
-            os.startfile(FICHIER_SORTIE)
+    for chemin in (FICHIER_SORTIE_ANCIENS, FICHIER_SORTIE_NOUVEAUX):
+        try:
+            subprocess.Popen(["notepad.exe", chemin])
+        except Exception:
+            if hasattr(os, "startfile"):
+                os.startfile(chemin)

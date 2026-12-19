@@ -1,22 +1,50 @@
+import glob
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import unicodedata
 
 # ======================= CONFIG =======================
-FICHIER = "r bm.txt"        # ou lance : python compter-artiste.py "r bmmg2.txt"
+compter_artistes_par_fichier = 1   # 1 = classe tous les 'r *.txt' (moins d'artistes en haut) | 0 = mode normal sur FICHIER
+FICHIER = "r bm.txt"               # ou lance : python compter-artiste.py "r bmmg2.txt"
+FICHIER_SORTIE_RAFALES = "compter-rafales.txt"
+OUVRIR_BLOC_NOTES = 1              # 1 = ouvre compter-rafales.txt dans le Bloc-notes | 0 = console uniquement
 DB_PATH = "bm.db"
-VERIFIER_BD = 1             # 1 = signale si un artiste/lien existe déjà dans bm.db | 0 = non
-VERIFIER_DISQUE = 0         # 1 = vérifie si les .mp4 existent déjà dans DOSSIER_NOUVEAUX | 0 = non
+VERIFIER_BD = 1                    # 1 = signale si un artiste/lien existe déjà dans bm.db | 0 = non
+VERIFIER_DISQUE = 0                # 1 = vérifie si les .mp4 existent déjà dans DOSSIER_NOUVEAUX | 0 = non
 DOSSIER_NOUVEAUX = r"C:\autres logiciels\blue music\nouveaux"
 MODELES_A_IGNORER = {"1.mp4", "2.mp4", "3.mp4"}   # bloc modèle ignoré partout dans le fichier
 # ======================================================
 
+if compter_artistes_par_fichier not in (0, 1):
+    raise SystemExit("❌ 'compter_artistes_par_fichier' doit valoir 0 ou 1.")
+if OUVRIR_BLOC_NOTES not in (0, 1):
+    raise SystemExit("❌ 'OUVRIR_BLOC_NOTES' doit valoir 0 ou 1.")
+
 if len(sys.argv) > 1:
     FICHIER = sys.argv[1]
+    compter_artistes_par_fichier = 0
 
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png", ".webp")
+MOTIF_SEPARATEUR = re.compile(r"(?m)^[ \t]*\*\*(?:[ \t]+[^\r\n]*)?[ \t]*$")
+MOTIF_ENTETE_BILAN = re.compile(
+    r"(?m)^[ \t]*\[\d+\s*contenu\(s\)\][ \t]*(.+?)[ \t]*\((?:ancien|nouveau)[ \t]*\|[^)\n]*\)(?:[ \t]+([^\r\n]*\S))?[ \t]*$"
+)
+MOTIF_ENTETE_ID_SURNOM = re.compile(
+    r"(?m)^[ \t]*-?[ \t]*(.+?)[ \t]*\([ \t]*(?:(?:ancien|nouveau)[ \t]*\|[ \t]*)?id[ \t]*:[^|\n]+\|[ \t]*surnom[ \t]*:[^)\n]*\)(?:[ \t]+([^\r\n]*\S))?[ \t]*$"
+)
+
+
+def ouvrir_bloc_notes(chemin):
+    if not os.path.isfile(chemin):
+        return
+    try:
+        subprocess.Popen(["notepad.exe", chemin])
+    except Exception:
+        if hasattr(os, "startfile"):
+            os.startfile(chemin)
 
 
 def normaliser(texte):
@@ -45,6 +73,123 @@ def est_media_lien_ou_phrase(ligne):
     return l_low.startswith("http") or l_low.endswith(EXTENSIONS_OK) or ligne.startswith("-")
 
 
+def remplacer_entete(m):
+    nom = m.group(1).strip()
+    suite = (m.group(2) or "").strip()
+    entete = f"** {suite}" if suite else "**"
+    return f"{entete}\n{nom}"
+
+
+def analyser_rafale_resume(chemin):
+    with open(chemin, "r", encoding="utf-8-sig") as f:
+        texte = f.read()
+
+    ignores = {m.lower() for m in MODELES_A_IGNORER}
+    lignes_filtrees = []
+    for l in texte.splitlines():
+        ls = l.strip()
+        if not ls:
+            lignes_filtrees.append("")
+            continue
+        if ls.lower() in ignores:
+            continue
+        if ls.startswith(("📊", "🔍", "📋", "#")):
+            continue
+        if re.match(r"^-\s*Artistes avec\b.*:\s*\d+\s*$", ls, re.IGNORECASE):
+            continue
+        lignes_filtrees.append(l)
+
+    texte_propre = "\n".join(lignes_filtrees)
+    texte_propre = MOTIF_ENTETE_BILAN.sub(remplacer_entete, texte_propre)
+    texte_propre = MOTIF_ENTETE_ID_SURNOM.sub(remplacer_entete, texte_propre)
+
+    if not texte_propre.strip():
+        return 0, []
+
+    sections = MOTIF_SEPARATEUR.split(texte_propre)
+    premiere_ligne = next((l.strip() for l in texte_propre.splitlines() if l.strip()), "")
+    debut_sans_etoiles = not bool(MOTIF_SEPARATEUR.match(premiere_ligne))
+
+    nb_artistes = 0
+    remarques = []
+
+    for idx, sec in enumerate(sections):
+        lignes = [l.strip() for l in sec.splitlines() if l.strip()]
+        if not lignes:
+            continue
+
+        if idx == 0 and debut_sans_etoiles:
+            remarques.append(f"début sans '**' ({lignes[0][:30]})")
+            continue
+
+        if est_media_lien_ou_phrase(lignes[0]):
+            remarques.append(f"bloc #{idx} sans nom")
+            continue
+
+        nb_artistes += 1
+
+    return nb_artistes, remarques
+
+
+def compter_tous_fichiers_rafales():
+    fichiers = sorted(glob.glob("r *.txt"), key=lambda x: x.lower())
+    if not fichiers:
+        print("⚠️ Aucun fichier de rafale ('r *.txt') trouvé dans ce dossier.")
+        return
+
+    resultats = []
+    for chemin in fichiers:
+        try:
+            nb_art, remarques = analyser_rafale_resume(chemin)
+            resultats.append({
+                "fichier": os.path.basename(chemin),
+                "artistes": nb_art,
+                "remarques": remarques,
+            })
+        except Exception as e:
+            resultats.append({
+                "fichier": os.path.basename(chemin),
+                "artistes": -1,
+                "remarques": [f"erreur lecture : {e}"],
+            })
+
+    # Trie du PLUS PETIT nombre d'artistes au PLUS GRAND (moins d'artistes en haut)
+    resultats.sort(key=lambda x: (x["artistes"], x["fichier"].lower()))
+
+    largeur_nom = max(len("Fichier"), max(len(r["fichier"]) for r in resultats))
+    lignes_sortie = [
+        f"📊 CLASSEMENT DES RAFALES ({len(resultats)} fichier(s) — moins d'artistes en haut)",
+        "",
+        f"{'#':>2} | {'Fichier':<{largeur_nom}} | {'Artistes':>8} | Remarques",
+        "-" * (largeur_nom + 32),
+    ]
+
+    total_art = 0
+    for i, r in enumerate(resultats, start=1):
+        art_txt = str(r["artistes"]) if r["artistes"] >= 0 else "ERR"
+        if r["artistes"] > 0:
+            total_art += r["artistes"]
+        rem = ", ".join(r["remarques"]) if r["remarques"] else ""
+        lignes_sortie.append(f"{i:>2} | {r['fichier']:<{largeur_nom}} | {art_txt:>8} | {rem}")
+
+    lignes_sortie.append("-" * (largeur_nom + 32))
+    lignes_sortie.append(f"{'':>2} | {'TOTAL':<{largeur_nom}} | {total_art:>8} |")
+
+    texte_complet = "\n".join(lignes_sortie) + "\n"
+    print(texte_complet)
+
+    with open(FICHIER_SORTIE_RAFALES, "w", encoding="utf-8") as f:
+        f.write(texte_complet)
+
+    if OUVRIR_BLOC_NOTES == 1:
+        ouvrir_bloc_notes(FICHIER_SORTIE_RAFALES)
+
+
+if compter_artistes_par_fichier == 1:
+    compter_tous_fichiers_rafales()
+    raise SystemExit(0)
+
+# ======================= MODE NORMAL (1 SEUL FICHIER) =======================
 try:
     with open(FICHIER, "r", encoding="utf-8-sig") as f:
         texte_brut = f.read()

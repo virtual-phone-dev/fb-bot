@@ -20,7 +20,8 @@ OUVRIR_FICHIERS_PAGES = 1   # 1 = ouvre les fichiers indépendants de chaque pag
 MIN_PHOTOS_FIDELE = 4       # alerte si un fidèle a moins de X photos
 
 # Tu peux ajouter ici autant de scripts .py que tu veux (même 500) !
-# Variables disponibles dans args/sortie : {page}, {rapport}, {nettoye}, {exclus}, {revenu}, {sortie}, {dossier}
+# Variables disponibles dans args/sortie :
+# {page}, {rapport}, {nettoye}, {nettoye_anciens}, {nettoye_nouveaux}, {exclus}, {revenu}, {sortie}, {dossier}
 ETAPES_PAR_PAGE = [
     {
         "nom": "Passer tous en pas sérieux (ancien=2)",
@@ -31,24 +32,32 @@ ETAPES_PAR_PAGE = [
         "actif": True,
     },
     {
-        "nom": "Remettre les actifs en sérieux (ancien=1)",
+        "nom": "Remettre les fidèles (likes >= 2) en sérieux (ancien=1)",
         "script": "mettre-serieux.py",
-        "args": ["--page", "{page}", "--liste", "{nettoye}"],
+        "args": ["--page", "{page}", "--liste", "{nettoye_anciens}"],
         "sortie": None,
         "ouvrir": False,
         "actif": True,
     },
     {
-        "nom": "Remettre les exclus qui ont liké en nouveau (serieux=1, ancien=0)",
+        "nom": "Remettre les exclus qui ont liké en nouveau (serieux=1, ancien=0, likes=0)",
         "script": "mettre-nouveau.py",
-        "args": ["--liste", "{exclus}", "--page", "0", "--simulation", "0"],
+        "args": ["--liste", "{exclus}", "--page", "0", "--marquer-like-aujourdhui", "--simulation", "0"],
         "sortie": None,
         "ouvrir": False,
         "si_existe": "{exclus}",
         "actif": True,
     },
     {
-        "nom": "Mettre les vrais revenus en nouveau (revenu.txt)",
+        "nom": "Mettre les likes 0/1 en nouveau (+1 like) & réinitialiser absents à likes=0",
+        "script": "mettre-nouveau.py",
+        "args": ["--liste", "{nettoye_nouveaux}", "--page", "{page}", "--incrementer-likes", "1", "--reinit-absents", "1", "--simulation", "0"],
+        "sortie": None,
+        "ouvrir": False,
+        "actif": True,
+    },
+    {
+        "nom": "Mettre les vrais revenus en nouveau (revenu.txt, likes=0)",
         "script": "mettre-nouveau.py",
         "args": ["--liste", "{revenu}", "--page", "{page}", "--filtre-section", "{page}", "--simulation", "0"],
         "sortie": None,
@@ -233,7 +242,8 @@ def main():
     print("🧹 Phase 1 : Nettoyage des rapports...")
     for p in pages_valides:
         rapport_entree = MODELE_RAPPORT_ENTREE.format(page=p)
-        sortie_nettoyee = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-{p}.txt")
+        sortie_anciens = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-anciens-{p}.txt")
+        sortie_nouveaux = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-nouveaux-{p}.txt")
         sortie_exclus = os.path.join(DOSSIER_SORTIES, f"exclus-a-remettre-nouveau-{p}.txt")
         tmp_nt = os.path.join(DOSSIER_SORTIES, f".tmp_nt_{p}.json")
 
@@ -241,7 +251,8 @@ def main():
             "nettoyer-rapport.py",
             [
                 "--entree", rapport_entree,
-                "--sortie", sortie_nettoyee,
+                "--sortie", sortie_anciens,
+                "--nouveaux-out", sortie_nouveaux,
                 "--no-open",
                 "--non-trouves-out", tmp_nt,
                 "--exclus-out", sortie_exclus,
@@ -297,13 +308,15 @@ def main():
                 print("🧹 Re-nettoyage des rapports après ajout des écritures...")
                 for p in pages_valides:
                     rapport_entree = MODELE_RAPPORT_ENTREE.format(page=p)
-                    sortie_nettoyee = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-{p}.txt")
+                    sortie_anciens = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-anciens-{p}.txt")
+                    sortie_nouveaux = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-nouveaux-{p}.txt")
                     sortie_exclus = os.path.join(DOSSIER_SORTIES, f"exclus-a-remettre-nouveau-{p}.txt")
                     ok2, out2, dt2 = lancer_script(
                         "nettoyer-rapport.py",
                         [
                             "--entree", rapport_entree,
-                            "--sortie", sortie_nettoyee,
+                            "--sortie", sortie_anciens,
+                            "--nouveaux-out", sortie_nouveaux,
                             "--no-open",
                             "--exclus-out", sortie_exclus,
                         ],
@@ -320,9 +333,11 @@ def main():
 
     for p in pages_valides:
         rapport_entree = MODELE_RAPPORT_ENTREE.format(page=p)
-        sortie_nettoyee = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-{p}.txt")
+        sortie_anciens = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-anciens-{p}.txt")
+        sortie_nouveaux = os.path.join(DOSSIER_SORTIES, f"nettoyer-rapport-nouveaux-{p}.txt")
         sortie_exclus = os.path.join(DOSSIER_SORTIES, f"exclus-a-remettre-nouveau-{p}.txt")
-        fichiers_a_ouvrir.append(sortie_nettoyee)
+        fichiers_a_ouvrir.append(sortie_anciens)
+        fichiers_a_ouvrir.append(sortie_nouveaux)
 
         for etape in ETAPES_PAR_PAGE:
             if not etape.get("actif", True):
@@ -333,7 +348,9 @@ def main():
                 req_resolu = req_fichier.format(
                     page=p,
                     rapport=rapport_entree,
-                    nettoye=sortie_nettoyee,
+                    nettoye=sortie_anciens,
+                    nettoye_anciens=sortie_anciens,
+                    nettoye_nouveaux=sortie_nouveaux,
                     exclus=sortie_exclus,
                     revenu=FICHIER_REVENU,
                     dossier=DOSSIER_SORTIES,
@@ -349,7 +366,9 @@ def main():
                 a.format(
                     page=p,
                     rapport=rapport_entree,
-                    nettoye=sortie_nettoyee,
+                    nettoye=sortie_anciens,
+                    nettoye_anciens=sortie_anciens,
+                    nettoye_nouveaux=sortie_nouveaux,
                     exclus=sortie_exclus,
                     revenu=FICHIER_REVENU,
                     sortie=sortie_fichier or "",

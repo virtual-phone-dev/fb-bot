@@ -86,22 +86,46 @@ def enregistrer_aime_ta_star(page_code, date_jour, nb_posts, participants):
         cur = conn.cursor()
         _init_histo_tables(cur)
         cols_ev = [c[1] for c in cur.execute('PRAGMA table_info("stars_evenements")').fetchall()]
-        if "heure_pub" in cols_ev:
-            cur.execute(
-                "INSERT INTO stars_evenements (page_code, date_jour, nb_posts, heure_pub) VALUES (?, ?, ?, ?)",
-                (page_code, date_jour, int(nb_posts), heure_pub),
-            )
+
+        existant = cur.execute(
+            "SELECT nb_posts FROM stars_evenements WHERE page_code = ? AND date_jour = ?",
+            (page_code, date_jour),
+        ).fetchone()
+
+        if existant:
+            nouveau_nb = (existant[0] or 0) + int(nb_posts)
+            if "heure_pub" in cols_ev:
+                cur.execute(
+                    "UPDATE stars_evenements SET nb_posts = ?, heure_pub = ? WHERE page_code = ? AND date_jour = ?",
+                    (nouveau_nb, heure_pub, page_code, date_jour),
+                )
+            else:
+                cur.execute(
+                    "UPDATE stars_evenements SET nb_posts = ? WHERE page_code = ? AND date_jour = ?",
+                    (nouveau_nb, page_code, date_jour),
+                )
         else:
-            cur.execute(
-                "INSERT INTO stars_evenements (page_code, date_jour, nb_posts) VALUES (?, ?, ?)",
-                (page_code, date_jour, int(nb_posts)),
-            )
+            if "heure_pub" in cols_ev:
+                cur.execute(
+                    "INSERT INTO stars_evenements (page_code, date_jour, nb_posts, heure_pub) VALUES (?, ?, ?, ?)",
+                    (page_code, date_jour, int(nb_posts), heure_pub),
+                )
+            else:
+                cur.execute(
+                    "INSERT INTO stars_evenements (page_code, date_jour, nb_posts) VALUES (?, ?, ?)",
+                    (page_code, date_jour, int(nb_posts)),
+                )
 
         for art_id, nom in participants:
-            cur.execute(
-                "INSERT INTO stars_participants (page_code, date_jour, artiste_id, nom) VALUES (?, ?, ?, ?)",
-                (page_code, date_jour, art_id, nom),
-            )
+            deja = cur.execute(
+                "SELECT 1 FROM stars_participants WHERE page_code = ? AND date_jour = ? AND artiste_id = ?",
+                (page_code, date_jour, art_id),
+            ).fetchone()
+            if not deja:
+                cur.execute(
+                    "INSERT OR IGNORE INTO stars_participants (page_code, date_jour, artiste_id, nom) VALUES (?, ?, ?, ?)",
+                    (page_code, date_jour, art_id, nom),
+                )
         conn.commit()
     finally:
         conn.close()

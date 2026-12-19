@@ -2,9 +2,10 @@ import argparse
 import re
 import sqlite3
 import unicodedata
+from datetime import datetime
 
 DB_PATH = "bm.db"
-FICHIER_LISTE = "mettre-serieux.txt"
+FICHIER_LISTE = "nettoyer-rapport-anciens.txt"
 
 # ======================= CONFIG =======================
 page_code = "bmcg"     # page où sont créés les artistes absents de la base (qui ont un lien)
@@ -37,6 +38,20 @@ MOTIF_LIGNE_RESUME = re.compile(r"^-\s*Artistes avec\b.*:\s*\d+\s*$", re.IGNOREC
 MOTIF_ENTETE_RAPPORT = re.compile(r"^.+,\s*\d+\s*artistes?\s*$", re.IGNORECASE)
 MOTIF_PROFIL_ID = re.compile(r"[?&]id=(\d+)")
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png", ".webp")
+
+
+def assurer_colonnes_likes(cur, conn):
+    cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+    modif = False
+    if "likes" not in cols:
+        cur.execute("ALTER TABLE artistes ADD COLUMN likes INTEGER DEFAULT 0")
+        cur.execute("UPDATE artistes SET likes = 2 WHERE serieux = 1 AND ancien = 1")
+        modif = True
+    if "dernier_like_date" not in cols:
+        cur.execute("ALTER TABLE artistes ADD COLUMN dernier_like_date TEXT DEFAULT ''")
+        modif = True
+    if modif:
+        conn.commit()
 
 
 def nettoyer_texte(texte):
@@ -203,7 +218,7 @@ def chercher(cur, e, a_surnom, liens_bd, index_noms_bd, index_ecritures_bd):
     return []
 
 
-def creer_artiste(cur, e, a_surnom, a_ecriture):
+def creer_artiste(cur, e, a_surnom, a_ecriture, aujourdhui):
     """Crée l'artiste sur page_code. Retourne (id, nom)."""
     nom = e["nom"]
     base_id = e["id"] or nettoyer_id(nom)
@@ -213,8 +228,13 @@ def creer_artiste(cur, e, a_surnom, a_ecriture):
         art_id = f"{base_id}-{i}"
         i += 1
 
-    colonnes = ["id", "page_code", "nom", "lien_fb", "serieux", "ancien"]
-    valeurs = [art_id, page_code, nom, e["lien"], serieux, ancien]
+    # Un tout nouvel artiste commence à likes=1 (ancien=0) : il faut likes=2+ pour ancien=1
+    ancien_init = 0 if (serieux == 1 and ancien == 1) else ancien
+    likes_init = 1 if serieux == 1 else 0
+    date_init = aujourdhui if serieux == 1 else ""
+
+    colonnes = ["id", "page_code", "nom", "lien_fb", "serieux", "ancien", "likes", "dernier_like_date"]
+    valeurs = [art_id, page_code, nom, e["lien"], serieux, ancien_init, likes_init, date_init]
     if a_surnom:
         colonnes.append("surnom")
         valeurs.append(e["surnom"] or nom)
@@ -231,10 +251,13 @@ with open(FICHIER_LISTE, "r", encoding="utf-8-sig") as f:
     texte_brut = f.read()
 
 entrees = lire_entrees(texte_brut)
+aujourdhui = datetime.now().strftime("%d-%m-%Y")
 
 conn = sqlite3.connect(DB_PATH)
 conn.row_factory = sqlite3.Row
 cur = conn.cursor()
+
+assurer_colonnes_likes(cur, conn)
 
 cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
 a_surnom = "surnom" in cols
@@ -273,6 +296,7 @@ for r in cur.execute("SELECT * FROM artistes").fetchall():
 print(f"serieux = {serieux} | ancien = {ancien} | création sur : {page_code}\n")
 
 modifies = 0
+ignores_likes = 0
 crees = 0
 deja_faits = set()
 
@@ -285,23 +309,57 @@ for e in entrees:
                 continue
             deja_faits.add(art_id)
 
-            cur.execute(
-                "UPDATE artistes SET serieux = ?, ancien = ? WHERE id = ?",
-                (serieux, ancien, art_id),
-            )
-            modifies += 1
-            print(f"✅ {art_nom} ({art_id}) [{art_page}]")
+            if serieux == 1 and ancien == 1:
+                row_l = cur.execute(
+                    "SELECT COALESCE(likes, 0), COALESCE(dernier_like_date, '') FROM artistes WHERE id = ?",
+                    (art_id,),
+                ).fetchone()
+                likes_act = int(row_l[0] or 0)
+                dernier_like = (row_l[1] or "").strip()
+
+                if dernier_like == aujourdhui:
+                    if likes_act >= 3:
+                        cur.execute(
+                            "UPDATE artistes SET serieux = 1, ancien = 1 WHERE id = ?",
+                            (art_id,),
+                        )
+                        modifies += 1
+                        print(f"✅ {art_nom} ({art_id}) [{art_page}] (likes={likes_act}, déjà compté aujourd'hui)")
+                    else:
+                        ignores_likes += 1
+                        print(f"⏭️ {art_nom} ({art_id}) [{art_page}] ignoré (likes={likes_act}, réservé à mettre-nouveau)")
+                elif likes_act >= 2:
+                    nouveau_likes = likes_act + 1
+                    cur.execute(
+                        "UPDATE artistes SET serieux = 1, ancien = 1, likes = ?, dernier_like_date = ? WHERE id = ?",
+                        (nouveau_likes, aujourdhui, art_id),
+                    )
+                    modifies += 1
+                    print(f"✅ {art_nom} ({art_id}) [{art_page}] (likes: {likes_act} -> {nouveau_likes})")
+                else:
+                    ignores_likes += 1
+                    print(f"⏭️ {art_nom} ({art_id}) [{art_page}] ignoré : likes={likes_act} (< 2, doit passer par mettre-nouveau)")
+            else:
+                cur.execute(
+                    "UPDATE artistes SET serieux = ?, ancien = ? WHERE id = ?",
+                    (serieux, ancien, art_id),
+                )
+                modifies += 1
+                print(f"✅ {art_nom} ({art_id}) [{art_page}]")
         continue
 
     if e["nom"] and e["lien"]:
-        art_id, art_nom = creer_artiste(cur, e, a_surnom, a_ecriture)
+        art_id, art_nom = creer_artiste(cur, e, a_surnom, a_ecriture, aujourdhui)
         deja_faits.add(art_id)
         crees += 1
-        print(f"🆕 {art_nom} ({art_id}) créé sur '{page_code}' avec son lien")
+        print(f"🆕 {art_nom} ({art_id}) créé sur '{page_code}' en nouveau (likes=1)")
     else:
         etiquette = e["nom"] or e["lien"]
         print(f"⚠️ Introuvable : '{etiquette}' (pas de lien, donc pas créé)")
 
 conn.commit()
 conn.close()
-print(f"\n🎉 {modifies} artiste(s) mis à jour, {crees} créé(s) : serieux = {serieux}, ancien = {ancien}.")
+print(
+    f"\n🎉 {modifies} artiste(s) passés serieux={serieux}, ancien={ancien} | "
+    f"{ignores_likes} ignoré(s) (likes < 2) | {crees} créé(s)."
+)
