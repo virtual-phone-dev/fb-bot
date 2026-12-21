@@ -4,7 +4,7 @@ import sqlite3
 DB_PATH = "bm.db"
 
 # ======================= CONFIG =======================
-page_code = "bmcg"      # page concernée
+page_code = "bmga"      # page concernée
 ancien = 2              # 1 = anciens (serieux=1, ancien=1) | 0 = nouveaux (serieux=1, ancien=0) | 2 = tous (anciens + nouveaux)
 simulation = 0          # 1 = simulation (sans modifier la BD) | 0 = pas de simulation (modifie la BD)
 limite_fideles = 50     # seuil pour l'affichage du compteur de fidèles

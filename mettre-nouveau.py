@@ -214,24 +214,47 @@ def lire_entrees(texte_brut):
                 entrees.extend(lire_entrees_simples(lignes))
                 continue
 
-            if est_media_lien_ou_phrase(lignes[0]):
+            l0_low = lignes[0].lower()
+            if (
+                (l0_low.startswith("http") and est_lien_contenu(lignes[0]))
+                or l0_low.endswith(EXTENSIONS_OK)
+                or (lignes[0].startswith("-") and not MOTIF_ID_SURNOM.match(lignes[0]))
+            ):
                 incoherences.append(f"Section #{idx} : nom d'artiste manquant après '**' (trouvé '{lignes[0]}').")
                 continue
 
             entete = []
+            lien_fb = ""
             pos = 0
-            while pos < len(lignes) and not est_media_lien_ou_phrase(lignes[pos]):
-                entete.append(re.sub(r"\s*--+\s*$", "", lignes[pos]).strip())
+            while pos < len(lignes):
+                l = lignes[pos]
+                l_low = l.lower()
+                if l_low.startswith("http"):
+                    if est_lien_contenu(l):
+                        break
+                    if not lien_fb:
+                        lien_fb = l
+                    pos += 1
+                    continue
+                if l_low.endswith(EXTENSIONS_OK) or (l.startswith("-") and not MOTIF_ID_SURNOM.match(l)):
+                    break
+                entete.append(re.sub(r"\s*--+\s*$", "", l).strip())
                 pos += 1
 
             premier_media = lignes[pos] if pos < len(lignes) else ""
             if premier_media.lower().startswith("http") and est_lien_contenu(premier_media):
                 if len(entete) < 2:
                     incoherences.append(
-                        f"'{entete[0] if entete else '?'}' : code phrase ou nom manquant avant le lien vidéo '{premier_media}'."
+                        f"'{entete[0] if entete else (lien_fb or '?')}' : code phrase ou nom manquant avant le lien vidéo '{premier_media}'."
                     )
                     continue
                 entete = entete[:-1]
+
+            if not entete:
+                incoherences.append(
+                    f"Section #{idx} : nom d'artiste manquant après '**' (trouvé '{lien_fb or lignes[0]}')."
+                )
+                continue
 
             if len(entete) >= 3:
                 incoherences.append(
@@ -246,7 +269,6 @@ def lire_entrees(texte_brut):
                 ecriture = "0"
                 nom = entete[0]
 
-            lien_fb = ""
             oubli_etoiles = False
             dans_phrase = False
             reste_lignes = lignes[pos:]

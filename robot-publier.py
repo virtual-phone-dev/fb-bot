@@ -13,7 +13,7 @@ from histo import enregistrer_publication
 # 2 = Tout le monde       (anciens, puis revenus, puis nouveaux limités à 30)
 # 3 = Revenus uniquement  (ancien = 0 et revenu = 1), sans limite
 ancien = 1
-PAGE_A_PUBLIER = "bmga"            # None = toutes les pages (utilisé quand mode_parallele = 0)
+PAGE_A_PUBLIER = "bm"            # None = toutes les pages (utilisé quand mode_parallele = 0)
 mode_parallele = 1                 # 1 = utilise liste-pages-mode-parallele.txt | 0 = mode PAGE_A_PUBLIER
 attendre_page_lente = 1            # 1 = attend la fin de pause pour finir les pages sautées | 0 = libère la console sans attendre
 

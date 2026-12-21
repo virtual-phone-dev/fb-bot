@@ -19,7 +19,7 @@ PAUSE_ENTRE_POSTS = 15             # Pause de sécurité entre deux posts Aime t
 VERIFIER_DATE_AUJOURDHUI = 1       # 1 = 1 seule fois par jour et par page | 0 = autorise à republier le même jour
 
 # Sélection des pages (les pages à '= 1' dans liste-pages-mode-parallele.txt)
-mode_parallele = 0                 # 1 = utilise liste-pages-mode-parallele.txt | 0 = page unique PAGE_CODE
+mode_parallele = 1                 # 1 = utilise liste-pages-mode-parallele.txt | 0 = page unique PAGE_CODE
 page_par_page = 1                  # 1 = finit une page avant la suivante (saute si en pause, puis y revient) | 0 = tout en même temps (threads)
 FICHIER_PAGES_PARALLELE = "liste-pages-mode-parallele.txt"
 
