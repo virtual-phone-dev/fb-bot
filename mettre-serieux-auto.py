@@ -3,7 +3,7 @@ import sqlite3
 DB_PATH = "bm.db"
 
 # ======================= CONFIG =======================
-page_code = "bmcg"        # page dont tu veux passer les nouveaux en fidèles
+page_code = "bmcd"        # page dont tu veux passer les nouveaux en fidèles
 simulation = 0         # 1 = simulation (sans modifier la BD) | 0 = pas de simulation (modifie la BD)
 limite_fideles = 50     # seuil d'alerte pour le plafond de 50 fidèles
 # ======================================================

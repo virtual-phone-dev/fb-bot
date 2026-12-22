@@ -1,0 +1,547 @@
+PAGE_CODE = "bmcm"
+
+nouveaux_artistes = [
+    {
+        "nom": "mister one",
+        "ecriture": "0",
+        "lien_fb": "",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\mister-one1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1893380678312783",
+        "plus_de_videos": 1,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @ avec son gar sûr", "Des j'aimes svp pour l'artiste @ accompagné de son gar sûr"]
+    },
+    {
+        "nom": "mister one",
+        "ecriture": "0",
+        "lien_fb": "",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\mister-one2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1747223003067413",
+        "plus_de_videos": 1,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "mionldjey charbon officiel",
+        "ecriture": "Mionldjey charbon Officiel",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61588968415809",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\mionldjey-charbon-officiel1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1526206439270488",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "mionldjey charbon officiel",
+        "ecriture": "Mionldjey charbon Officiel",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61588968415809",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\mionldjey-charbon-officiel2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2204540697078790",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ avec ses gars sûrs. Mettez les j'aimes pour eux", "Mettez les j'aimes pour l'artiste @ avec ses gars sûrs"]
+    },
+    {
+        "nom": "mionldjey charbon officiel",
+        "ecriture": "Mionldjey charbon Officiel",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61588968415809",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\mionldjey-charbon-officiel3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1366581688985706",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Appréciez ce clip de l'artiste @", "Le clip de l'artiste @, jugez le à travers les likes"]
+    },
+    {
+        "nom": "mionldjey charbon officiel",
+        "ecriture": "Mionldjey charbon Officiel",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61588968415809",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\mionldjey-charbon-officiel4.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2582048388905771",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @. Mettez les j'aimes pour lui", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "wilson jean zeho wjz",
+        "ecriture": "Wilson Jean Zeho wjz",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100063884232575",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\wilson-jean-zeho-wjz1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/4675086669442528",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "wilson jean zeho wjz",
+        "ecriture": "Wilson Jean Zeho wjz",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100063884232575",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\wilson-jean-zeho-wjz2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2184711862308097",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["En face de vous, vous avez l'artiste @. Donnez lui ses j'aimes", "Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "wilson jean zeho wjz",
+        "ecriture": "Wilson Jean Zeho wjz",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100063884232575",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\wilson-jean-zeho-wjz3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1690705588833595",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ avec une belle femme 🥀🌹", "Mettez les j'aimes pour l'artiste @ avec une belle femme 🥀🌹"]
+    },
+    {
+        "nom": "halla scent videoz",
+        "ecriture": "Halla scent Videoz",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100048407991956",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\halla-scent-videoz1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1689008182456410",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "halla scent videoz",
+        "ecriture": "Halla scent Videoz",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100048407991956",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\halla-scent-videoz2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/540227204647340",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @. Mettez les j'aimes pour lui", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "halla scent videoz",
+        "ecriture": "Halla scent Videoz",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100048407991956",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\halla-scent-videoz3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2682803678771126",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ avec une belle femme 🥀🌹", "Mettez les j'aimes pour l'artiste @ avec une belle femme 🥀🌹"]
+    },
+    {
+        "nom": "foss boy",
+        "ecriture": "FOSS BOY",
+        "lien_fb": "https://www.facebook.com/Fossboyokapi",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\foss-boy1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1007201221724744",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["La chanson de l'artiste @, avec les belles femmes à l'interieur, Appréciez 🍒🍑", "Appréciez la chanson de l'artiste @, avec les belles femmes 🥀🌹"]
+    },
+    {
+        "nom": "foss boy",
+        "ecriture": "FOSS BOY",
+        "lien_fb": "https://www.facebook.com/Fossboyokapi",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\foss-boy2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1355678459908590",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ avec les belles femmes 🍒🍑", "Les belles femmes 🍒🍑 sont avec l'artiste @"]
+    },
+    {
+        "nom": "foss boy",
+        "ecriture": "FOSS BOY",
+        "lien_fb": "https://www.facebook.com/Fossboyokapi",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\foss-boy3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1555079086106832",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "foss boy",
+        "ecriture": "FOSS BOY",
+        "lien_fb": "https://www.facebook.com/Fossboyokapi",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\foss-boy4.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1450924056950056",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Appréciez ce clip de l'artiste @, avec une belle femme 🥀🌹", "La chanson de l'artiste @, avec une belle femme 🥀🌹 , Appréciez 🍒🍑"]
+    },
+    {
+        "nom": "shasha svs",
+        "ecriture": "Shasha Svs",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61579514016669",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\shasha-svs1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1896588761310354",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Elle la c'est femme dêh 🥀🌹 l'artiste @ a des seins bon à sucer hein 🍒❤️ Franchement c'est vraiment tres bon. Mettez les j'aimes pour elle", "L'artiste @ naturelle avec des seins bon à sucer 🍒❤️. Mettez les j'aimes pour elle"]
+    },
+    {
+        "nom": "shasha svs",
+        "ecriture": "Shasha Svs",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61579514016669",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\shasha-svs2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1881321853580809",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @, Elle est pas mal quand même hein 🍒🍑 une bébé bien, elle a tout ce qu'il faut 👉👌🍑", "L'artiste @ une femme complete 🍒❤️ jolies seins, jolie corps, une belle taille 🥀🌹 c'est cool. Mettez les j'aimes pour elle"]
+    },
+    {
+        "nom": "shasha svs",
+        "ecriture": "Shasha Svs",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61579514016669",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\shasha-svs3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1326109672940241",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ elle est pas mal hein 🍒🍑 tres bonne au lit hein 👉👌🍑 Mettez les j'aimes pour elle 🥀🌹", "Elle est pas mal aussi hein, jolie corps, belle taille, Des seins biens 🍒❤️ c'est tres bien. en tout cas, pas mal. Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "demes mukoko",
+        "ecriture": "Demes Mukoko",
+        "lien_fb": "https://www.facebook.com/demes.mukoko",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\demes-mukoko1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1730203155557692",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ sur scène. Donnez lui ses j'aimes", "Appréciez cette prestation de l'artiste @ 🔥"]
+    },
+    {
+        "nom": "demes mukoko",
+        "ecriture": "Demes Mukoko",
+        "lien_fb": "https://www.facebook.com/demes.mukoko",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\demes-mukoko2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1136046982814280",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["En face de vous, vous avez l'artiste @. Donnez lui ses j'aimes", "Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "demes mukoko",
+        "ecriture": "Demes Mukoko",
+        "lien_fb": "https://www.facebook.com/demes.mukoko",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\demes-mukoko3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/981930011168614",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @. Mettez les j'aimes pour lui", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "demes mukoko",
+        "ecriture": "Demes Mukoko",
+        "lien_fb": "https://www.facebook.com/demes.mukoko",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\demes-mukoko4.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2070815680140551",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Elle la au lit vraiment c'est cool hein 👉👌🍑 Elle est sur la chanson de l'artiste @. Mettez les j'aimes pour elle", "La go ci au lit vraiment c'est un bon match hein 👉👌🍑 Elle écarte seulement 🍑❤️ Elle est sur la chanson de l'artiste @. Mettez les j'aimes pour elle ❤️❤️"]
+    },
+    {
+        "nom": "lizboy officiel five",
+        "ecriture": "Lizboy officiel five",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61586488988328",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\lizboy-officiel-five1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1667443944918693",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "lizboy officiel five",
+        "ecriture": "Lizboy officiel five",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61586488988328",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\lizboy-officiel-five2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2049902552258843",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @. Donnez lui ses j'aimes", "Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "lizboy officiel five",
+        "ecriture": "Lizboy officiel five",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61586488988328",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\lizboy-officiel-five3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2133063384118074",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ sur scène. Donnez lui ses j'aimes", "Appréciez cette prestation de l'artiste @ 🔥"]
+    },
+    {
+        "nom": "rossignol",
+        "ecriture": "Rossignol",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61565683928003",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\rossignol1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1016736294577547",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Appréciez ce clip de l'artiste @", "Le clip de l'artiste @, jugez le à travers les likes"]
+    },
+    {
+        "nom": "rossignol",
+        "ecriture": "Rossignol",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61565683928003",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\rossignol2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2231521281114975",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "rossignol",
+        "ecriture": "Rossignol",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61565683928003",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\rossignol3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/578438038612152",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["En face de vous, vous avez l'artiste @. Donnez lui ses j'aimes", "Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "afellash",
+        "ecriture": "AFELLASH",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100064098698950",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\afellash1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1437874541391736",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "afellash",
+        "ecriture": "AFELLASH",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100064098698950",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\afellash2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1889122094911529",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["En face de vous, vous avez l'artiste @. Donnez lui ses j'aimes", "Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "afellash",
+        "ecriture": "AFELLASH",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100064098698950",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\afellash3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1479539076421419",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ avec une belle femme 🥀🌹", "Mettez les j'aimes pour l'artiste @ avec une belle femme 🥀🌹"]
+    },
+    {
+        "nom": "chuga crimi officiel",
+        "ecriture": "Chuga çrîmi officiel",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100095351313453",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\chuga-crimi-officiel1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/28315794458018773",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ avec ses gars sûrs. Mettez les j'aimes pour eux", "Mettez les j'aimes pour l'artiste @ avec ses gars sûrs"]
+    },
+    {
+        "nom": "chuga crimi officiel",
+        "ecriture": "Chuga çrîmi officiel",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100095351313453",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\chuga-crimi-officiel2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/832236649750891",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Appréciez ce clip de l'artiste @", "Le clip de l'artiste @, jugez le à travers les likes"]
+    },
+    {
+        "nom": "chuga crimi officiel",
+        "ecriture": "Chuga çrîmi officiel",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100095351313453",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\chuga-crimi-officiel3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1666667644969018",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ avec ses gars sûrs. Mettez les j'aimes pour eux", "Mettez les j'aimes pour l'artiste @ avec ses gars sûrs"]
+    },
+    {
+        "nom": "djemse",
+        "ecriture": "Djemsé",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100063701514175",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\djemse1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1079271627909466",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Appréciez ce clip de l'artiste @, avec une belle femme 🥀🌹", "La chanson de l'artiste @, avec une belle femme 🥀🌹 , Appréciez 🍒🍑"]
+    },
+    {
+        "nom": "djemse",
+        "ecriture": "Djemsé",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100063701514175",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\djemse2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1474901400899029",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Appréciez ce clip de l'artiste @", "Le clip de l'artiste @, jugez le à travers les likes"]
+    },
+    {
+        "nom": "djemse",
+        "ecriture": "Djemsé",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100063701514175",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\djemse3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1531439585347347",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "sympa big shad",
+        "ecriture": "Sympa Big shad",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100066753331911",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\sympa-big-shad1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/945171364585522",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "sympa big shad",
+        "ecriture": "Sympa Big shad",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100066753331911",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\sympa-big-shad2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1501335908140705",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["En face de vous, vous avez l'artiste @. Donnez lui ses j'aimes", "Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "sympa big shad",
+        "ecriture": "Sympa Big shad",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100066753331911",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\sympa-big-shad3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/973752802181949",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Elle la au lit vraiment c'est cool hein 👉👌🍑 Elle est sur la chanson de l'artiste @. Mettez les j'aimes pour elle", "La go ci au lit vraiment c'est un bon match hein 👉👌🍑 Elle écarte seulement 🍑❤️ Elle est sur la chanson de l'artiste @. Mettez les j'aimes pour elle ❤️❤️"]
+    },
+    {
+        "nom": "diaz popstar",
+        "ecriture": "Diaz popstar",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100080711737006",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\diaz-popstar1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2627008267773251",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ avec une belle femme 🥀🌹", "Mettez les j'aimes pour l'artiste @ avec une belle femme 🥀🌹"]
+    },
+    {
+        "nom": "diaz popstar",
+        "ecriture": "Diaz popstar",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100080711737006",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\diaz-popstar2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1462680137676635",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @. Donnez lui ses j'aimes", "Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "diaz popstar",
+        "ecriture": "Diaz popstar",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100080711737006",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\diaz-popstar3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1358503542503678",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ avec ses gars sûrs. Mettez les j'aimes pour eux", "Mettez les j'aimes pour l'artiste @ avec ses gars sûrs"]
+    },
+    {
+        "nom": "michael ikoson officiel.music.",
+        "ecriture": "Michael Ikoson officiel.music.",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100064255923729",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\michael-ikoson-officielmusic1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1024544066866999",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Appréciez ce clip de l'artiste @", "Le clip de l'artiste @, jugez le à travers les likes"]
+    },
+    {
+        "nom": "michael ikoson officiel.music.",
+        "ecriture": "Michael Ikoson officiel.music.",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100064255923729",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\michael-ikoson-officielmusic2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/4481179495479076",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @. Mettez les j'aimes pour lui", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "michael ikoson officiel.music.",
+        "ecriture": "Michael Ikoson officiel.music.",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100064255923729",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\michael-ikoson-officielmusic3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/3513833382115285",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["En face de vous, vous avez l'artiste @. Donnez lui ses j'aimes", "Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "michael ikoson officiel.music.",
+        "ecriture": "Michael Ikoson officiel.music.",
+        "lien_fb": "https://www.facebook.com/profile.php?id=100064255923729",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\michael-ikoson-officielmusic4.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1876774580410723",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ entouré des gens biens. Mettez les j'aimes pour eux", "Mettez les j'aimes pour l'artiste @ avec les gens biens"]
+    },
+    {
+        "nom": "lax frank",
+        "ecriture": "LAX FRANK",
+        "lien_fb": "https://www.facebook.com/laxfranknegro243",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\lax-frank1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1891586524622900",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Appréciez ce clip de l'artiste @", "Le clip de l'artiste @, jugez le à travers les likes"]
+    },
+    {
+        "nom": "lax frank",
+        "ecriture": "LAX FRANK",
+        "lien_fb": "https://www.facebook.com/laxfranknegro243",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\lax-frank2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1682819812734696",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "lax frank",
+        "ecriture": "LAX FRANK",
+        "lien_fb": "https://www.facebook.com/laxfranknegro243",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\lax-frank3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2206316009904340",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @. Donnez lui ses j'aimes", "Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "shottas fave",
+        "ecriture": "Shottas fave",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61583717498888",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\shottas-fave1.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2102346483786680",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["Mettez les j'aimes pour l'artiste @", "Des j'aimes svp pour l'artiste @"]
+    },
+    {
+        "nom": "shottas fave",
+        "ecriture": "Shottas fave",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61583717498888",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\shottas-fave2.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/1429750825460461",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["En face de vous, vous avez l'artiste @. Donnez lui ses j'aimes", "Mettez les j'aimes pour l'artiste @"]
+    },
+    {
+        "nom": "shottas fave",
+        "ecriture": "Shottas fave",
+        "lien_fb": "https://www.facebook.com/profile.php?id=61583717498888",
+        "fichier": r"C:\autres logiciels\blue music\nouveaux\shottas-fave3.mp4",
+        "lien_contenu": "https://www.facebook.com/reel/2196966124209535",
+        "plus_de_videos": 0,
+        "plus_de_photos": 0,
+        "phrases": ["L'artiste @ avec ses gars sûrs. Mettez les j'aimes pour eux", "Mettez les j'aimes pour l'artiste @ avec ses gars sûrs"]
+    },
+]
+
+maj_sans_video = [
+]

@@ -5,8 +5,9 @@ import subprocess
 from datetime import datetime
 
 DB_PATH = "bm.db"
+DOSSIER_SORTIES = "sorties_chef"
 FICHIER_PAGES_PARALLELE = "liste-pages-mode-parallele.txt"
-FICHIER_SORTIE = "afficher-par-date.txt"
+FICHIER_SORTIE = "afficher-par-date.txt"   # précédé du code page : {page}-afficher-par-date.txt
 
 # ======================= CONFIG =======================
 # toutes_pages :
@@ -88,6 +89,8 @@ def ouvrir_bloc_notes(chemin):
             os.startfile(chemin)
 
 
+os.makedirs(DOSSIER_SORTIES, exist_ok=True)
+
 date_cible = datetime.now().strftime("%d-%m-%Y") if date_du_jour == 1 else date_recherchee.strip()
 
 conn = sqlite3.connect(DB_PATH)
@@ -136,7 +139,8 @@ else:
     label_filtre = "tous (anciens + nouveaux)"
 
 mode_date_lbl = "date du jour" if date_du_jour == 1 else "date choisie"
-print(f"📅 Date : {date_cible} ({mode_date_lbl}) | Date récente auto : {afficher_date_recente} | Filtre : {label_filtre} | Pages : {', '.join(pages_a_traiter)}\n")
+print(f"📅 Date : {date_cible} ({mode_date_lbl}) | Date récente auto : {afficher_date_recente} | Filtre : {label_filtre} | Pages : {', '.join(pages_a_traiter)}")
+print(f"📁 Dossier de sortie : {DOSSIER_SORTIES}\n")
 
 fichiers_a_ouvrir = []
 
@@ -207,10 +211,11 @@ for pg in pages_a_traiter:
     if not doit_generer:
         continue
 
-    chemin_sortie = f"afficher-par-date-{pg}.txt" if toutes_pages > 0 else FICHIER_SORTIE
+    nom_sortie = f"{pg}-{FICHIER_SORTIE}"
+    chemin_sortie = os.path.join(DOSSIER_SORTIES, nom_sortie)
 
     lignes = [
-        f"📊 Artistes de '{pg}' publiés le {date_affichee}{info_bascule} ({len(resultats)} artiste(s) | {label_filtre})\n"
+        f"{len(resultats)} artiste(s) | {label_filtre} - page: {pg}  , {date_affichee}{info_bascule}\n"
     ]
 
     if resultats:

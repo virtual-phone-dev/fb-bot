@@ -63,14 +63,53 @@ def cle_lien(url):
     return None
 
 
+def cle_lien_contenu(url):
+    if not url:
+        return ""
+    u = url.strip()
+    m = re.search(r"/reel/(\d+)", u, re.IGNORECASE)
+    if m:
+        return f"reel:{m.group(1)}"
+    m = re.search(r"/videos/(?:[^/]+/)?(\d+)", u, re.IGNORECASE)
+    if m:
+        return f"video:{m.group(1)}"
+    m = re.search(r"[?&]v=([^&]+)", u, re.IGNORECASE)
+    if m:
+        return f"v:{m.group(1)}"
+    return u.rstrip("/").lower()
+
+
 def est_lien_contenu(url):
     u = url.lower()
-    return any(x in u for x in ("/reel/", "/videos/", "/watch", "/photo", "/share/"))
+    return any(x in u for x in ("/reel/", "/videos/", "/watch", "/photo", "/share/", "/posts/", "permalink.php", "story.php", "fb.watch"))
+
+
+def est_lien_profil(ligne):
+    return ligne.lower().startswith("http") and not est_lien_contenu(ligne)
 
 
 def est_media_lien_ou_phrase(ligne):
     l_low = ligne.lower()
     return l_low.startswith("http") or l_low.endswith(EXTENSIONS_OK) or ligne.startswith("-")
+
+
+def reorganiser_entete_lien_debut(lignes):
+    """Si un bloc commence par lien_profil puis nom, replace lien_profil après le nom/écriture."""
+    if (
+        len(lignes) >= 2
+        and est_lien_profil(lignes[0])
+        and not est_media_lien_ou_phrase(lignes[1])
+    ):
+        lien_debut = lignes[0]
+        pos_media = 1
+        while pos_media < len(lignes) and not est_media_lien_ou_phrase(lignes[pos_media]):
+            pos_media += 1
+        entete_avant = lignes[1:pos_media]
+        premier_media = lignes[pos_media] if pos_media < len(lignes) else ""
+        if premier_media.lower().startswith("http") and est_lien_contenu(premier_media) and len(entete_avant) >= 2:
+            return entete_avant[:-1] + [lien_debut] + entete_avant[-1:] + lignes[pos_media:]
+        return entete_avant + [lien_debut] + lignes[pos_media:]
+    return lignes
 
 
 def remplacer_entete(m):
@@ -122,6 +161,17 @@ def analyser_rafale_resume(chemin):
             remarques.append(f"début sans '**' ({lignes[0][:30]})")
             continue
 
+        if est_lien_profil(lignes[0]):
+            pos_m = 1
+            while pos_m < len(lignes) and not est_media_lien_ou_phrase(lignes[pos_m]):
+                pos_m += 1
+            # Si on a seulement [lien_profil, code_video, reel] sans nom d'artiste
+            if pos_m < len(lignes) and est_lien_contenu(lignes[pos_m]) and (pos_m - 1) < 2:
+                remarques.append(f"bloc #{idx} sans nom")
+                continue
+
+        lignes = reorganiser_entete_lien_debut(lignes)
+
         if est_media_lien_ou_phrase(lignes[0]):
             remarques.append(f"bloc #{idx} sans nom")
             continue
@@ -153,7 +203,6 @@ def compter_tous_fichiers_rafales():
                 "remarques": [f"erreur lecture : {e}"],
             })
 
-    # Trie du PLUS PETIT nombre d'artistes au PLUS GRAND (moins d'artistes en haut)
     resultats.sort(key=lambda x: (x["artistes"], x["fichier"].lower()))
 
     largeur_nom = max(len("Fichier"), max(len(r["fichier"]) for r in resultats))
@@ -202,29 +251,36 @@ texte_brut = "\n".join(
     if l.strip().lower() not in ignores_set
 )
 
+texte_brut = MOTIF_ENTETE_BILAN.sub(remplacer_entete, texte_brut)
+texte_brut = MOTIF_ENTETE_ID_SURNOM.sub(remplacer_entete, texte_brut)
+
 lignes_non_vides = [l.strip() for l in texte_brut.splitlines() if l.strip()]
 if not lignes_non_vides:
     raise SystemExit(f"⚠️ Le fichier '{FICHIER}' est vide (0 artiste).")
 
 incoherences = []
-if lignes_non_vides[0] != "**":
+debut_sans_etoiles = not bool(MOTIF_SEPARATEUR.match(lignes_non_vides[0]))
+if debut_sans_etoiles:
     incoherences.append("Le fichier ne commence pas par '**'.")
 
-sections = re.split(r"(?m)^\s*\*\*\s*$", texte_brut)
+sections = MOTIF_SEPARATEUR.split(texte_brut)
 
 artistes = []
 noms_vus = {}
 liens_vus = {}
 fichiers_vus = {}
+liens_contenus_vus = {}
 
 for idx, sec in enumerate(sections):
     lignes = [l.strip() for l in sec.splitlines() if l.strip()]
     if not lignes:
         continue
 
-    if idx == 0 and lignes_non_vides[0] != "**":
+    if idx == 0 and debut_sans_etoiles:
         incoherences.append(f"Bloc avant le premier '**' ignoré (commence par '{lignes[0]}').")
         continue
+
+    lignes = reorganiser_entete_lien_debut(lignes)
 
     if est_media_lien_ou_phrase(lignes[0]):
         incoherences.append(f"Section #{idx} : nom d'artiste manquant après '**' (trouvé '{lignes[0]}').")
@@ -235,6 +291,17 @@ for idx, sec in enumerate(sections):
     while pos < len(lignes) and not est_media_lien_ou_phrase(lignes[pos]):
         entete.append(re.sub(r"\s*--+\s*$", "", lignes[pos]).strip())
         pos += 1
+
+    premier_media = lignes[pos] if pos < len(lignes) else ""
+    code_initial_avant_reel = None
+    if premier_media.lower().startswith("http") and est_lien_contenu(premier_media):
+        if len(entete) < 2:
+            incoherences.append(
+                f"'{entete[0] if entete else '?'}' : code phrase ou nom manquant avant le lien vidéo '{premier_media}'."
+            )
+            continue
+        code_initial_avant_reel = entete[-1]
+        entete = entete[:-1]
 
     if len(entete) > 2:
         incoherences.append(
@@ -250,6 +317,7 @@ for idx, sec in enumerate(sections):
     videos = []
     video_courante = None
     phrase_courante = None
+    code_en_attente = code_initial_avant_reel
     phrases_orphelines = False
     lignes_suspectes = []
 
@@ -262,26 +330,53 @@ for idx, sec in enumerate(sections):
                 video_courante["phrases"].append("\n".join(phrase_courante))
                 phrase_courante = None
 
-            if video_courante is None or (not est_lien_contenu(l) and cle_lien(l) is not None):
+            if est_lien_contenu(l):
+                if code_en_attente is not None:
+                    if video_courante is not None:
+                        videos.append(video_courante)
+                    video_courante = {
+                        "mode": "auto_code",
+                        "nom_fichier": "",
+                        "code": code_en_attente,
+                        "phrases": [],
+                        "lien_contenu": l,
+                    }
+                    code_en_attente = None
+                elif video_courante is not None and not video_courante["lien_contenu"]:
+                    video_courante["lien_contenu"] = l
+                else:
+                    incoherences.append(f"'{nom}' : lien vidéo '{l}' sans code ni fichier au-dessus.")
+            else:
+                if code_en_attente is not None:
+                    incoherences.append(
+                        f"'{nom}' : code '{code_en_attente}' suivi d'un lien de profil ({l}) — oubli probable de '**' !"
+                    )
+                    code_en_attente = None
                 if video_courante is not None:
                     incoherences.append(
                         f"'{nom}' : nouveau lien de profil trouvé après une vidéo ({l}) — oubli probable de '**' !"
                     )
                 liens_profil.append(l)
-            else:
-                if not video_courante["lien_contenu"]:
-                    video_courante["lien_contenu"] = l
 
         elif l_low.endswith(EXTENSIONS_OK):
+            if code_en_attente is not None:
+                incoherences.append(f"'{nom}' : ligne '{code_en_attente}' inattendue avant '{l}'.")
+                code_en_attente = None
             if phrase_courante is not None and video_courante is not None:
                 video_courante["phrases"].append("\n".join(phrase_courante))
                 phrase_courante = None
             if video_courante is not None:
                 videos.append(video_courante)
-            video_courante = {"nom_fichier": l, "phrases": [], "lien_contenu": ""}
+            video_courante = {
+                "mode": "manuel",
+                "nom_fichier": l,
+                "code": "",
+                "phrases": [],
+                "lien_contenu": "",
+            }
 
         elif l.startswith("-"):
-            if video_courante is None:
+            if code_en_attente is not None or video_courante is None:
                 phrases_orphelines = True
                 continue
             if phrase_courante is not None:
@@ -289,16 +384,23 @@ for idx, sec in enumerate(sections):
             phrase_courante = [l[1:].strip()]
 
         else:
-            if phrase_courante is not None:
-                if suite.lower().startswith("http") and not est_lien_contenu(suite) and cle_lien(suite):
+            if suite.lower().startswith("http"):
+                if phrase_courante is not None and video_courante is not None:
+                    video_courante["phrases"].append("\n".join(phrase_courante))
+                    phrase_courante = None
+                if est_lien_contenu(suite):
+                    code_en_attente = l
+                else:
                     incoherences.append(
                         f"'{nom}' : '{l}' suivi d'un lien profil ({suite}) — oubli probable de '**' avant '{l}' !"
                     )
-                else:
-                    phrase_courante.append(l)
+            elif phrase_courante is not None:
+                phrase_courante.append(l)
             else:
                 lignes_suspectes.append(l)
 
+    if code_en_attente is not None:
+        incoherences.append(f"'{nom}' : code '{code_en_attente}' sans lien vidéo en dessous.")
     if phrase_courante is not None and video_courante is not None:
         video_courante["phrases"].append("\n".join(phrase_courante))
     if video_courante is not None:
@@ -315,26 +417,34 @@ for idx, sec in enumerate(sections):
     if not lien_fb:
         incoherences.append(f"'{nom}' : aucun lien Facebook trouvé.")
     if not videos:
-        incoherences.append(f"'{nom}' : aucune vidéo (.mp4/.jpg) ajoutée.")
+        incoherences.append(f"'{nom}' : aucune vidéo (.mp4/.jpg ou code + /reel/) ajoutée.")
 
     for v in videos:
-        if not v["phrases"]:
-            incoherences.append(f"'{nom}' : vidéo '{v['nom_fichier']}' sans aucune phrase '-'.")
-        else:
-            for idx_ph, ph in enumerate(v["phrases"], start=1):
-                if "@" not in ph:
-                    incoherences.append(f"'{nom}' ({v['nom_fichier']}, phrase #{idx_ph}) : '@' manquant.")
+        if v["mode"] == "manuel":
+            if not v["phrases"]:
+                incoherences.append(f"'{nom}' : vidéo '{v['nom_fichier']}' sans aucune phrase '-'.")
+            else:
+                for idx_ph, ph in enumerate(v["phrases"], start=1):
+                    if "@" not in ph:
+                        incoherences.append(f"'{nom}' ({v['nom_fichier']}, phrase #{idx_ph}) : '@' manquant.")
 
-        cle_f = normaliser(v["nom_fichier"])
-        if cle_f in fichiers_vus:
-            incoherences.append(f"Fichier '{v['nom_fichier']}' utilisé en double : '{fichiers_vus[cle_f]}' et '{nom}'.")
-        else:
-            fichiers_vus[cle_f] = nom
+            cle_f = normaliser(v["nom_fichier"])
+            if cle_f in fichiers_vus:
+                incoherences.append(f"Fichier '{v['nom_fichier']}' utilisé en double : '{fichiers_vus[cle_f]}' et '{nom}'.")
+            else:
+                fichiers_vus[cle_f] = nom
 
-        if VERIFIER_DISQUE == 1:
-            chemin = os.path.join(DOSSIER_NOUVEAUX, v["nom_fichier"])
-            if not os.path.isfile(chemin):
-                incoherences.append(f"'{nom}' : fichier absent du disque ({v['nom_fichier']}).")
+            if VERIFIER_DISQUE == 1:
+                chemin = os.path.join(DOSSIER_NOUVEAUX, v["nom_fichier"])
+                if not os.path.isfile(chemin):
+                    incoherences.append(f"'{nom}' : fichier absent du disque ({v['nom_fichier']}).")
+
+        if v["lien_contenu"]:
+            clc = cle_lien_contenu(v["lien_contenu"])
+            if clc in liens_contenus_vus:
+                incoherences.append(f"Lien vidéo en double : '{liens_contenus_vus[clc]}' et '{nom}' ({v['lien_contenu']}).")
+            else:
+                liens_contenus_vus[clc] = nom
 
     cle_n = normaliser(nom)
     if cle_n in noms_vus:
@@ -407,7 +517,10 @@ if VERIFIER_BD == 1 and os.path.isfile(DB_PATH):
 
 # ============================ AFFICHAGE ============================
 nb_total = len(artistes)
-nb_complets = sum(1 for a in artistes if a["videos"] and all(v["phrases"] for v in a["videos"]))
+nb_complets = sum(
+    1 for a in artistes
+    if a["videos"] and all((v["mode"] == "auto_code" and v["code"] and v["lien_contenu"]) or v["phrases"] for v in a["videos"])
+)
 nb_videos = sum(len(a["videos"]) for a in artistes)
 
 if incoherences:
@@ -427,9 +540,17 @@ for i, a in enumerate(artistes, start=1):
     tag_ec = f" [écriture: {a['ecriture']}]" if a["ecriture"] != "0" else ""
     nb_v = len(a["videos"])
     nb_p = sum(len(v["phrases"]) for v in a["videos"])
-    etat = "✅" if (nb_v > 0 and all(v["phrases"] for v in a["videos"])) else "⚠️"
-    print(f"  {i:>2}. {etat} {a['nom']}{tag_ec} ({nb_v} vidéo(s), {nb_p} phrase(s))")
+    codes = [v["code"] for v in a["videos"] if v.get("code")]
+    complet = nb_v > 0 and all((v["mode"] == "auto_code" and v["code"] and v["lien_contenu"]) or v["phrases"] for v in a["videos"])
+    etat = "✅" if complet else "⚠️"
+    if codes and nb_p == 0:
+        detail = f"{nb_v} vidéo(s), codes : {', '.join(codes)}"
+    elif codes:
+        detail = f"{nb_v} vidéo(s), {nb_p} phrase(s), codes : {', '.join(codes)}"
+    else:
+        detail = f"{nb_v} vidéo(s), {nb_p} phrase(s)"
+    print(f"  {i:>2}. {etat} {a['nom']}{tag_ec} ({detail})")
 
 print(f"\n📄 Fichier : {FICHIER}")
 print(f"🎬 Total vidéos/photos : {nb_videos}")
-print(f"👥 Nombre d'artistes : {nb_total} ({nb_complets} complet(s), {nb_total - nb_complets} sans vidéo/phrase)")
+print(f"👥 Nombre d'artistes : {nb_total} ({nb_complets} complet(s), {nb_total - nb_complets} incomplet(s))")

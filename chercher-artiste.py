@@ -3,7 +3,7 @@ import glob
 import re
 
 # ======================= CONFIG =======================
-ARTISTE_RECHERCHE = "Sony"   # Mets ici le nom de l'artiste que tu cherches
+ARTISTE_RECHERCHE = "rcl"   # Mets ici le nom de l'artiste que tu cherches
 # ======================================================
 
 def chercher_artiste():
