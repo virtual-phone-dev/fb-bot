@@ -9,7 +9,7 @@ import webbrowser
 
 DB_PATH = "bm.db"
 FICHIER_CODES_PHRASES = "danse2.txt"
-FICHIER_SORTIE = "r tm.txt"         # fichier par défaut au lancement (modifiable via "📂 Changer")
+FICHIER_SORTIE = "r tmcg.txt"         # fichier par défaut au lancement (modifiable via "📂 Changer")
 FICHIER_TRANSIT = "aspirateur.txt"  # fichier temporaire quand on copie les vidéos avant l'artiste
 
 # ======================= CONFIG =======================

@@ -11,11 +11,14 @@ SUFFIXE_SORTIE = "-liste-artistes.txt"            # ex: sorties_chef\bmfr-liste-
 FICHIER_CLASSIQUE = "liste_artistes.py"           # utilisé si multi_pages = 0
 
 # ======================= CONFIG =======================
-multi_pages = 1   # 1 = traite les sorties_chef\{page}-liste-artistes.txt des pages (= 1) | 0 = liste_artistes.py
+multi_pages = 1                  # 1 = traite les sorties_chef\{page}-liste-artistes.txt des pages (= 1) | 0 = liste_artistes.py
+reset_nouveaux_avant_ajout = 1   # 1 = passe les anciens nouveaux (serieux=1, ancien=0) à serieux=0 avant d'ajouter les tout frais | 0 = non
 # ======================================================
 
 if multi_pages not in (0, 1):
     raise SystemExit("❌ 'multi_pages' doit valoir 1 ou 0.")
+if reset_nouveaux_avant_ajout not in (0, 1):
+    raise SystemExit("❌ 'reset_nouveaux_avant_ajout' doit valoir 1 ou 0.")
 
 
 def sans_guillemets(texte):
@@ -113,6 +116,7 @@ def traiter_ajout_page(conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd, page_
         return {
             "page": page_code,
             "status": "erreur",
+            "nouveaux_retires": 0,
             "art_crees": 0,
             "vids_ajoutees": 0,
             "ph_ajoutees": 0,
@@ -121,6 +125,47 @@ def traiter_ajout_page(conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd, page_
             "deja_a_jour": 0,
             "doublons_bloques": 0,
         }
+
+    # 0. Avant d'ajouter les nouveaux tout frais, passe les anciens nouveaux (serieux=1, ancien=0) de CETTE page à serieux=0, ancien=0
+    anciens_nouveaux_retires = []
+    if reset_nouveaux_avant_ajout == 1 and nouveaux_artistes:
+        a_des_tout_frais = False
+        for art_check in nouveaux_artistes:
+            nom_chk = art_check["nom"].strip()
+            id_chk = nettoyer_id(nom_chk)
+            if a_surnom:
+                ex_chk = cur.execute(
+                    "SELECT 1 FROM artistes WHERE LOWER(id) = ? OR LOWER(nom) = ? OR LOWER(surnom) = ? LIMIT 1",
+                    (id_chk, nom_chk.lower(), nom_chk.lower()),
+                ).fetchone()
+            else:
+                ex_chk = cur.execute(
+                    "SELECT 1 FROM artistes WHERE LOWER(id) = ? OR LOWER(nom) = ? LIMIT 1",
+                    (id_chk, nom_chk.lower()),
+                ).fetchone()
+            if not ex_chk:
+                a_des_tout_frais = True
+                break
+
+        if a_des_tout_frais:
+            cibles_reset = cur.execute(
+                "SELECT id, nom FROM artistes WHERE page_code = ? AND serieux = 1 AND ancien = 0 ORDER BY rowid ASC",
+                (page_code,),
+            ).fetchall()
+            if cibles_reset:
+                cur.execute(
+                    "UPDATE artistes SET serieux = 0, ancien = 0 WHERE page_code = ? AND serieux = 1 AND ancien = 0",
+                    (page_code,),
+                )
+                anciens_nouveaux_retires = [f"{nom_r} ({id_r})" for id_r, nom_r in cibles_reset]
+                print(f"🔄 {len(anciens_nouveaux_retires)} ancien(s) nouveau(x) (serieux=1, ancien=0) passés en pas sérieux sur {page_code} :")
+                for ligne_r in anciens_nouveaux_retires:
+                    print(f"   - {sans_guillemets(ligne_r)}")
+                print()
+            else:
+                print(f"ℹ️ Aucun ancien nouveau (serieux=1, ancien=0) à retirer sur {page_code}.\n")
+        else:
+            print(f"ℹ️ Aucun nouvel artiste inédit dans cette liste : les nouveaux actifs (serieux=1, ancien=0) de {page_code} ne sont pas modifiés.\n")
 
     avertissements_page = []
     avertissements_conflit_ecriture = []
@@ -584,17 +629,19 @@ def traiter_ajout_page(conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd, page_
     total_art_crees = len(nouveaux_artistes_ajoutes)
     total_vids_ajoutees = sum(len(s["videos_ajoutees"]) for s in artistes_stats.values())
     total_ph_ajoutees = sum(s["phrases_ajoutees"] for s in artistes_stats.values())
+    nb_retires = len(anciens_nouveaux_retires)
     a_modifs_pvpp = bool(liste_plus_videos or liste_plus_photos or liste_plus_photos_videos)
 
-    if total_vids_ajoutees > 0 or total_ph_ajoutees > 0 or ecritures_ajoutees_existants or a_modifs_pvpp or videos_deplacees:
+    if total_vids_ajoutees > 0 or total_ph_ajoutees > 0 or ecritures_ajoutees_existants or a_modifs_pvpp or videos_deplacees or nb_retires > 0:
         details_pages = ", ".join(f"{nb} dans {p}" for p, nb in sorted(par_page.items())) if par_page else ""
         page_msg = f" ({details_pages})" if details_pages else ""
+        info_ret = f" | {nb_retires} ancien(s) nouveau(x) passés à serieux=0" if nb_retires else ""
         info_ecr = f" | {len(ecritures_ajoutees_existants)} écriture(s) complétée(s)" if ecritures_ajoutees_existants else ""
         info_dep = f" | {len(videos_deplacees)} vidéo(s) déplacée(s)" if videos_deplacees else ""
         print(
             f"🎉 BILAN [{page_code}] : {total_art_crees} nouvel artiste créé | "
             f"{total_vids_ajoutees} vidéo(s) ajoutée(s) | "
-            f"{total_ph_ajoutees} phrase(s) enregistrée(s){info_ecr}{info_dep}{page_msg} !"
+            f"{total_ph_ajoutees} phrase(s) enregistrée(s){info_ret}{info_ecr}{info_dep}{page_msg} !"
         )
     else:
         print(f"🎉 BILAN [{page_code}] : 0 modification (les {len(deja_a_jour)} artistes étaient déjà 100% à jour dans la BD).")
@@ -602,6 +649,7 @@ def traiter_ajout_page(conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd, page_
     return {
         "page": page_code,
         "status": "ok",
+        "nouveaux_retires": nb_retires,
         "art_crees": total_art_crees,
         "vids_ajoutees": total_vids_ajoutees,
         "ph_ajoutees": total_ph_ajoutees,
@@ -675,6 +723,7 @@ if multi_pages == 1:
 
     conn.close()
 
+    tot_ret = sum(b.get("nouveaux_retires", 0) for b in bilans if b["status"] == "ok")
     tot_art = sum(b.get("art_crees", 0) for b in bilans if b["status"] == "ok")
     tot_v = sum(b.get("vids_ajoutees", 0) for b in bilans if b["status"] == "ok")
     tot_ph = sum(b.get("ph_ajoutees", 0) for b in bilans if b["status"] == "ok")
@@ -691,14 +740,15 @@ if multi_pages == 1:
             print(f"  - {b['page']:<6} : ❌ erreur (page introuvable en BD)")
         else:
             print(
-                f"  - {b['page']:<6} : +{b['art_crees']} nouvel artiste | "
+                f"  - {b['page']:<6} : {b['nouveaux_retires']} retiré(s) | +{b['art_crees']} nouvel artiste | "
                 f"+{b['vids_ajoutees']} vidéo(s) | +{b['ph_ajoutees']} phrase(s) | "
                 f"{b['deja_a_jour']} déjà à jour"
             )
     print("-" * 65)
     print(
-        f"🏁 TOTAL : {tot_art} nouvel(s) artiste(s) | {tot_v} vidéo(s) ajoutée(s) | "
-        f"{tot_ph} phrase(s) | {tot_ecr} écriture(s) | {tot_dep} déplacée(s) | {tot_doub} doublon(s) bloqué(s)"
+        f"🏁 TOTAL : {tot_ret} ancien(s) nouveau(x) retiré(s) | {tot_art} nouvel(s) artiste(s) | "
+        f"{tot_v} vidéo(s) ajoutée(s) | {tot_ph} phrase(s) | {tot_ecr} écriture(s) | "
+        f"{tot_dep} déplacée(s) | {tot_doub} doublon(s) bloqué(s)"
     )
 
 else:
