@@ -6,21 +6,26 @@ import subprocess
 import sys
 
 # ======================= CONFIG =======================
-FICHIER = "afficher-par-date-bmmg.txt"   # fichier contenant les liens (ou en argument CLI)
+MODE = 2                                 # 1 = afficher-par-date (comportement actuel) | 2 = liens-reels.txt
+FICHIER = "afficher-par-date-bmmg.txt"   # utilisé si MODE = 1 (ou en argument CLI)
+FICHIER_LIENS_REELS = "liens-reels.txt"  # utilisé si MODE = 2
 DOSSIER_SORTIES = "sorties_chef"         # dossier secondaire vérifié automatiquement si absent à la racine
-TAILLE_LOT = 7                          # nombre de liens ouverts par lot à chaque appui sur Entrée
+TAILLE_LOT = 5                           # nombre de liens ouverts par lot à chaque appui sur Entrée
 CHROME_PATH = ""                         # vide = détection auto de ton vrai Chrome
 PROFIL_CHROME = ""                       # optionnel : "Default", "Profile 1", etc. (si plusieurs profils Chrome)
 # ======================================================
 
 if len(sys.argv) > 1:
     FICHIER = sys.argv[1]
+elif MODE == 2:
+    FICHIER = FICHIER_LIENS_REELS
 
 if TAILLE_LOT < 1:
     raise SystemExit("❌ 'TAILLE_LOT' doit être >= 1.")
 
 MOTIF_URL = re.compile(r"https?://[^\s<>\"']+")
 MOTIF_ARTISTE = re.compile(r"^\[\d+\s*contenu\(s\)\]\s*(.+?)\s*\(", re.IGNORECASE)
+MOTIF_LOT = re.compile(r"^=+\s*LOT\b.*=+$", re.IGNORECASE)
 
 
 def trouver_chrome():
@@ -102,6 +107,35 @@ def extraire_liens(chemin):
     return liens
 
 
+def extraire_liens_reels(chemin):
+    with open(chemin, "r", encoding="utf-8-sig", errors="replace") as f:
+        lignes = f.read().splitlines()
+
+    liens = []
+    vus = set()
+    nom_en_attente = ""
+
+    for raw in lignes:
+        l = raw.strip()
+        if not l or MOTIF_LOT.match(l):
+            nom_en_attente = ""
+            continue
+
+        urls = MOTIF_URL.findall(l)
+        if urls:
+            for url in urls:
+                url_propre = url.rstrip(".,;)")
+                cle = url_propre.lower()
+                if cle not in vus:
+                    vus.add(cle)
+                    liens.append((nom_en_attente, url_propre))
+            nom_en_attente = ""
+        else:
+            nom_en_attente = l
+
+    return liens
+
+
 def ouvrir_lot_chrome(chrome_exe, urls):
     cmd = [chrome_exe]
     if PROFIL_CHROME.strip():
@@ -121,7 +155,7 @@ if not chrome_exe:
         "   Renseigne le chemin complet de chrome.exe dans CHROME_PATH en haut du script."
     )
 
-liens = extraire_liens(chemin_fichier)
+liens = extraire_liens_reels(chemin_fichier) if MODE == 2 else extraire_liens(chemin_fichier)
 if not liens:
     raise SystemExit(f"⚠️ Aucun lien trouvé dans : {chemin_fichier}")
 
@@ -129,7 +163,7 @@ total = len(liens)
 nb_lots = math.ceil(total / TAILLE_LOT)
 
 print(f"🌐 Chrome : {chrome_exe}")
-print(f"📄 Fichier : {chemin_fichier}")
+print(f"📄 Fichier : {chemin_fichier} (MODE={MODE})")
 print(f"🔗 {total} lien(s) unique(s) trouvé(s) -> {nb_lots} lot(s) de {TAILLE_LOT}\n")
 
 try:
