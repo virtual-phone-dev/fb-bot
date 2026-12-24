@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         Blue Music - Suivi Onglets Ouverts (ouvrir-liens.py)
 // @namespace    http://tampermonkey.net/
-// @version      1.0
-// @description  Signale les onglets Facebook ouverts/fermés à ouvrir-liens.py (port 8767)
+// @version      1.4
+// @description  Signale les onglets Facebook ouverts/fermés à ouvrir-liens.py (port 8767) et ouvre rapidement EN ARRIÈRE-PLAN
 // @match        https://www.facebook.com/*
 // @match        https://web.facebook.com/*
 // @grant        GM_xmlhttpRequest
+// @grant        GM_openInTab
 // @connect      127.0.0.1
 // ==/UserScript==
 
@@ -16,35 +17,64 @@
     const ENDPOINT_FERME = "http://127.0.0.1:8767/ferme";
     const TAB_ID = Math.random().toString(36).slice(2) + "_" + Date.now();
     let fermeEnvoye = false;
+    let timerHb = null;
 
     function envoyerHeartbeat() {
+        if (fermeEnvoye) return;
         GM_xmlhttpRequest({
             method: "POST",
             url: ENDPOINT_HB,
             headers: { "Content-Type": "application/json" },
-            data: JSON.stringify({ tab_id: TAB_ID, url: window.location.href }),
+            data: JSON.stringify({
+                tab_id: TAB_ID,
+                url: window.location.href,
+                visible: document.visibilityState === "visible",
+                cap_bg: true
+            }),
+            onload: function (resp) {
+                try {
+                    const data = JSON.parse(resp.responseText || "{}");
+                    if (data.ok && Array.isArray(data.ouvrir_fond)) {
+                        for (const u of data.ouvrir_fond) {
+                            if (u) {
+                                console.log(`[BM-SUIVI] Ouverture arrière-plan -> ${u}`);
+                                GM_openInTab(u, { active: false, insert: false });
+                            }
+                        }
+                    }
+                } catch {}
+            },
             onerror: function () {}
         });
+    }
+
+    function replanifier() {
+        clearInterval(timerHb);
+        const delai = document.visibilityState === "visible" ? 500 : 5000;
+        timerHb = setInterval(envoyerHeartbeat, delai);
     }
 
     function signalerFermeture() {
         if (fermeEnvoye) return;
         fermeEnvoye = true;
-        const payload = JSON.stringify({ tab_id: TAB_ID, url: window.location.href });
-        try {
-            if (navigator.sendBeacon) {
-                navigator.sendBeacon(ENDPOINT_FERME, new Blob([payload], { type: "text/plain" }));
-            }
-        } catch {}
-        try {
-            fetch(ENDPOINT_FERME, { method: "POST", body: payload, keepalive: true, mode: "no-cors" }).catch(() => {});
-        } catch {}
+        clearInterval(timerHb);
+        GM_xmlhttpRequest({
+            method: "POST",
+            url: ENDPOINT_FERME,
+            headers: { "Content-Type": "application/json" },
+            data: JSON.stringify({
+                tab_id: TAB_ID,
+                url: window.location.href
+            }),
+            onerror: function () {}
+        });
     }
 
     envoyerHeartbeat();
-    setInterval(envoyerHeartbeat, 10000);
+    replanifier();
     document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") envoyerHeartbeat();
+        envoyerHeartbeat();
+        replanifier();
     });
     window.addEventListener("pagehide", signalerFermeture);
     window.addEventListener("beforeunload", signalerFermeture);

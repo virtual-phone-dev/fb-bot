@@ -1,5 +1,17 @@
 
 
+je veux on ajoute ceci
+
+si une_seule_video = 1 alors il peut prendre seulement 1 videos (si je sors et clique sur une autre video , et donne code phrase, alors il ecrase lancien pour remplacer, si je donne pas le code phrase, il necrase pas)
+
+si une_seule_video = 0 alors il peut prendre plusieurs videos comme dhabitude
+
+
+
+aspirateur-presse-papier.py
+
+
+
 import ctypes
 import json
 import os
@@ -15,11 +27,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DB_PATH = "bm.db"
 FICHIER_CODES_PHRASES = "danse2.txt"
-FICHIER_SORTIE = "r tmcg.txt"
+FICHIER_SORTIE = "r tm.txt"
 FICHIER_TRANSIT = "aspirateur.txt"
 
 # ======================= CONFIG =======================
 NB_VIDEOS_PAR_DEFAUT = 0
+AUTO_FERMER_ONGLET_COMPLET = 1    # 1 = ferme auto l'onglet quitté (pour un autre onglet) si >= NB_VIDEOS_FERMER_ONGLET vidéos codées
+NB_VIDEOS_FERMER_ONGLET = 3       # seuil de vidéos (avec code phrase) pour fermer l'onglet
+AUTO_NETTOYER_QUAND_QUITTE = 1    # 1 = supprime artiste sans vidéo / vidéo sans code quand tu quittes l'onglet pour un autre
 VERIFIER_CODE_DANSE2 = 1
 VERIFIER_LIEN_BD = 1
 INTERVALLE_MS = 250
@@ -61,6 +76,8 @@ _kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
 _kernel32.GlobalUnlock.restype = ctypes.c_bool
 _user32.GetForegroundWindow.argtypes = []
 _user32.GetForegroundWindow.restype = ctypes.c_void_p
+_user32.IsIconic.argtypes = [ctypes.c_void_p]
+_user32.IsIconic.restype = ctypes.c_bool
 _user32.GetWindowTextLengthW.argtypes = [ctypes.c_void_p]
 _user32.GetWindowTextLengthW.restype = ctypes.c_int
 _user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
@@ -74,6 +91,8 @@ _kernel32.QueryFullProcessImageNameW.restype = ctypes.c_bool
 _kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
 _kernel32.CloseHandle.restype = ctypes.c_bool
 
+NAVIGATEURS_LOW = {n.lower() for n in NAVIGATEURS}
+
 
 def raccourcir(texte, max_len=40):
     s = str(texte or "").replace("\r", " ").replace("\n", " ").strip()
@@ -81,14 +100,9 @@ def raccourcir(texte, max_len=40):
 
 
 def formater_duree(secondes):
-    total_sec = max(0, int(round(secondes)))
-    heures, reste = divmod(total_sec, 3600)
-    minutes, secs = divmod(reste, 60)
-    if heures > 0:
-        return f"{heures}h {minutes:02d}m {secs:02d}s"
-    if minutes > 0:
-        return f"{minutes}m {secs:02d}s"
-    return f"{secs}s"
+    h, r = divmod(max(0, int(round(secondes))), 3600)
+    m, s = divmod(r, 60)
+    return f"{h}h {m:02d}m {s:02d}s" if h else (f"{m}m {s:02d}s" if m else f"{s}s")
 
 
 def infos_fenetre_active():
@@ -120,23 +134,33 @@ def infos_fenetre_active():
         return "", ""
 
 
+def hwnd_navigateur_actif():
+    """Retourne le HWND si la fenêtre active est un navigateur non minimisé, sinon None."""
+    try:
+        hwnd = _user32.GetForegroundWindow()
+        if not hwnd or _user32.IsIconic(hwnd):
+            return None
+        exe, _ = infos_fenetre_active()
+        return hwnd if exe in NAVIGATEURS_LOW else None
+    except Exception:
+        return None
+
+
 def source_copie_autorisee(texte=""):
     if FILTRER_SOURCE_COPIE != 1:
         return True, ""
     exe, titre = infos_fenetre_active()
-    titre_low = titre.lower()
-    texte_low = (texte or "").lower()
-    if exe in {a.lower() for a in APPS_BLOQUEES} or "notepad++" in titre_low:
-        return False, f"appli bloquée ({exe or raccourcir(titre, 25)})"
+    tl, xl = titre.lower(), (texte or "").lower()
+    if exe in {a.lower() for a in APPS_BLOQUEES} or "notepad++" in tl:
+        return False, "appli bloquée"
     for mot in SITES_BLOQUES:
-        if mot.strip() and mot.lower() in titre_low:
+        if mot.strip() and mot.lower() in tl:
             return False, f"site bloqué ({mot})"
     if MODE_FACEBOOK_SEULEMENT == 1:
-        est_nav = exe in {n.lower() for n in NAVIGATEURS}
-        est_site_ok = any(mot.strip().lower() in titre_low for mot in SITES_AUTORISES if mot.strip())
-        est_url_fb = ("facebook.com/" in texte_low) or ("fb.watch/" in texte_low)
-        if not (est_nav and (est_site_ok or est_url_fb)):
-            return False, f"hors Facebook ({exe or '?'} : {raccourcir(titre, 30)})"
+        est_nav = exe in NAVIGATEURS_LOW
+        est_site_ok = any(m.strip().lower() in tl for m in SITES_AUTORISES if m.strip())
+        if not (est_nav and (est_site_ok or "facebook.com/" in xl or "fb.watch/" in xl)):
+            return False, "hors Facebook"
     return True, ""
 
 
@@ -145,28 +169,27 @@ def nettoyer_texte_clipboard(txt):
 
 
 def lire_presse_papier(root=None):
-    CF_UNICODETEXT, CF_TEXT = 13, 1
     for _ in range(8):
         if _user32.OpenClipboard(None):
             try:
-                if _user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
-                    h_data = _user32.GetClipboardData(CF_UNICODETEXT)
-                    if h_data:
-                        ptr = _kernel32.GlobalLock(h_data)
-                        if ptr:
+                if _user32.IsClipboardFormatAvailable(13):
+                    h = _user32.GetClipboardData(13)
+                    if h:
+                        p = _kernel32.GlobalLock(h)
+                        if p:
                             try:
-                                return nettoyer_texte_clipboard(ctypes.wstring_at(ptr))
+                                return nettoyer_texte_clipboard(ctypes.wstring_at(p))
                             finally:
-                                _kernel32.GlobalUnlock(h_data)
-                if _user32.IsClipboardFormatAvailable(CF_TEXT):
-                    h_data = _user32.GetClipboardData(CF_TEXT)
-                    if h_data:
-                        ptr = _kernel32.GlobalLock(h_data)
-                        if ptr:
+                                _kernel32.GlobalUnlock(h)
+                if _user32.IsClipboardFormatAvailable(1):
+                    h = _user32.GetClipboardData(1)
+                    if h:
+                        p = _kernel32.GlobalLock(h)
+                        if p:
                             try:
-                                return nettoyer_texte_clipboard(ctypes.string_at(ptr).decode("mbcs", errors="replace"))
+                                return nettoyer_texte_clipboard(ctypes.string_at(p).decode("mbcs", errors="replace"))
                             finally:
-                                _kernel32.GlobalUnlock(h_data)
+                                _kernel32.GlobalUnlock(h)
                 return ""
             except Exception:
                 pass
@@ -207,10 +230,9 @@ def forcer_focus_windows(win, cible_hwnd=None):
             hwnd = cible_hwnd
         if not hwnd:
             return
-        fg_hwnd = _user32.GetForegroundWindow()
-        if fg_hwnd and fg_hwnd != hwnd:
-            cur_tid = _kernel32.GetCurrentThreadId()
-            fg_tid = _user32.GetWindowThreadProcessId(fg_hwnd, None)
+        fg = _user32.GetForegroundWindow()
+        if fg and fg != hwnd:
+            cur_tid, fg_tid = _kernel32.GetCurrentThreadId(), _user32.GetWindowThreadProcessId(fg, None)
             if fg_tid and fg_tid != cur_tid:
                 _user32.AttachThreadInput(fg_tid, cur_tid, True)
                 try:
@@ -226,11 +248,10 @@ def forcer_focus_windows(win, cible_hwnd=None):
 def enlever_accents(texte):
     if not texte:
         return ""
-    nfkd = unicodedata.normalize("NFKD", texte)
-    sans_acc = "".join(c for c in nfkd if not unicodedata.combining(c))
+    s = "".join(c for c in unicodedata.normalize("NFKD", texte) if not unicodedata.combining(c))
     for k, v in {"ø": "o", "Ø": "O", "œ": "oe", "Œ": "OE", "æ": "ae", "Æ": "AE", "ß": "ss"}.items():
-        sans_acc = sans_acc.replace(k, v)
-    return sans_acc
+        s = s.replace(k, v)
+    return s
 
 
 def normaliser_texte(texte):
@@ -245,15 +266,10 @@ def cle_lien_contenu(url):
     if not url:
         return ""
     u = url.strip()
-    m = re.search(r"/reel/(\d+)", u, re.IGNORECASE)
-    if m:
-        return f"reel:{m.group(1)}"
-    m = re.search(r"/videos/(?:[^/]+/)?(\d+)", u, re.IGNORECASE)
-    if m:
-        return f"video:{m.group(1)}"
-    m = re.search(r"[?&]v=([^&]+)", u, re.IGNORECASE)
-    if m:
-        return f"v:{m.group(1)}"
+    for pat, pref in ((r"/reel/(\d+)", "reel:"), (r"/videos/(?:[^/]+/)?(\d+)", "video:"), (r"[?&]v=([^&]+)", "v:")):
+        m = re.search(pat, u, re.IGNORECASE)
+        if m:
+            return pref + m.group(1)
     return u.rstrip("/").lower()
 
 
@@ -265,7 +281,9 @@ def cle_lien_profil(url):
         return "id:" + m.group(1)
     m = re.match(r"https?://(?:www\.|m\.|web\.)?(?:facebook|fb)\.com/([^/?#]+)", url.strip(), re.IGNORECASE)
     if m and m.group(1).lower() != "profile.php":
-        return "u:" + m.group(1).lower()
+        seg = m.group(1).lower()
+        if seg not in {"reel", "reels", "watch", "videos", "video", "posts", "photo", "photos", "stories", "groups", "marketplace", "notifications", "messages", "friends", "bookmarks", "settings", "search", "gaming", "events", "pages", "saved", "memories", "login", "checkpoint", "help", "privacy", "policies", "home.php", "share", "permalink.php", "story.php", "video.php", "ads", "business"}:
+            return "u:" + seg
     return None
 
 
@@ -284,9 +302,7 @@ def est_lien_video(url):
         return False
     if re.search(r"/reel/\d+", u) or re.search(r"/videos/(?:[^/]+/)?\d+", u):
         return True
-    if any(x in u for x in ("/watch", "/share/v", "/share/r", "fb.watch", "video.php", "/posts/", "permalink.php", "story.php")):
-        return True
-    return any(x in u for x in ("youtu.be/", "youtube.com/watch", "youtube.com/shorts/", "tiktok.com/", "instagram.com/reel/"))
+    return any(x in u for x in ("/watch", "/share/v", "/share/r", "fb.watch", "video.php", "/posts/", "permalink.php", "story.php", "youtu.be/", "youtube.com/watch", "youtube.com/shorts/", "tiktok.com/", "instagram.com/reel/"))
 
 
 def charger_transit(chemin=FICHIER_TRANSIT):
@@ -297,23 +313,19 @@ def charger_transit(chemin=FICHIER_TRANSIT):
             lignes = [l.strip() for l in f.read().splitlines() if l.strip()]
     except OSError:
         return []
-    videos, code_en_attente = [], ""
+    videos, code_att = [], ""
     for l in lignes:
         if est_lien_video(l) or l.lower().endswith(EXTENSIONS_OK):
-            videos.append((code_en_attente, l))
-            code_en_attente = ""
+            videos.append((code_att, l))
+            code_att = ""
         elif not l.startswith("#"):
-            code_en_attente = l
+            code_att = l
     return videos
 
 
 def sauver_transit(videos, chemin=FICHIER_TRANSIT):
     try:
-        if not videos:
-            with open(chemin, "wb") as f:
-                f.flush()
-            return
-        data = ("\r\n\r\n".join(f"{c}\r\n{u}" if c else u for c, u in videos) + "\r\n").encode("utf-8")
+        data = b"" if not videos else ("\r\n\r\n".join(f"{c}\r\n{u}" if c else u for c, u in videos) + "\r\n").encode("utf-8")
         with open(chemin, "wb") as f:
             f.write(data)
             f.flush()
@@ -324,19 +336,17 @@ def sauver_transit(videos, chemin=FICHIER_TRANSIT):
 def ajouter_video_transit(code, url, chemin=FICHIER_TRANSIT):
     try:
         sep = b""
-        if os.path.isfile(chemin):
-            taille = os.path.getsize(chemin)
-            if taille > 0:
-                with open(chemin, "rb") as fr:
-                    fr.seek(-min(4, taille), os.SEEK_END)
-                    fin = fr.read().replace(b"\r\n", b"\n")
-                sep = b"" if fin.endswith(b"\n\n") else (b"\r\n" if fin.endswith(b"\n") else b"\r\n\r\n")
-        data = (f"{code}\r\n{url}\r\n" if code else f"{url}\r\n").encode("utf-8")
+        if os.path.isfile(chemin) and os.path.getsize(chemin) > 0:
+            t = os.path.getsize(chemin)
+            with open(chemin, "rb") as fr:
+                fr.seek(-min(4, t), os.SEEK_END)
+                fin = fr.read().replace(b"\r\n", b"\n")
+            sep = b"" if fin.endswith(b"\n\n") else (b"\r\n" if fin.endswith(b"\n") else b"\r\n\r\n")
         with open(chemin, "ab") as fa:
-            fa.write(sep + data)
+            fa.write(sep + (f"{code}\r\n{url}\r\n" if code else f"{url}\r\n").encode("utf-8"))
             fa.flush()
     except Exception as e:
-        print(f"⚠️ Erreur ajout dans '{chemin}' : {e}")
+        print(f"⚠️ Erreur ajout '{chemin}' : {e}")
 
 
 def vider_transit(chemin=FICHIER_TRANSIT):
@@ -351,9 +361,7 @@ def compter_artistes_avec_videos(chemin):
             texte = f.read()
     except OSError:
         return 0
-    matches = list(MOTIF_SEPARATEUR_ETOILES.finditer(texte))
-    ignores = {m.lower() for m in MODELES_A_IGNORER}
-    total = 0
+    matches, ignores, total = list(MOTIF_SEPARATEUR_ETOILES.finditer(texte)), {m.lower() for m in MODELES_A_IGNORER}, 0
     for i, m in enumerate(matches):
         fin = matches[i + 1].start() if (i + 1) < len(matches) else len(texte)
         for raw in texte[m.end():fin].splitlines():
@@ -374,11 +382,8 @@ def lire_blocs_fichier(chemin):
             raw = fb.read()
     except OSError:
         return []
-    a_bom = raw.startswith(b"\xef\xbb\xbf")
-    texte = (raw[3:] if a_bom else raw).decode("utf-8", errors="replace").replace("\r\n", "\n")
-    matches = list(MOTIF_SEPARATEUR_ETOILES.finditer(texte))
-    ignores = {m.lower() for m in MODELES_A_IGNORER}
-    blocs = []
+    texte = (raw[3:] if raw.startswith(b"\xef\xbb\xbf") else raw).decode("utf-8", errors="replace").replace("\r\n", "\n")
+    matches, ignores, blocs = list(MOTIF_SEPARATEUR_ETOILES.finditer(texte)), {m.lower() for m in MODELES_A_IGNORER}, []
     for i, m in enumerate(matches):
         fin_bloc = matches[i + 1].start() if (i + 1) < len(matches) else len(texte)
         lignes_info, cur = [], m.end()
@@ -386,14 +391,14 @@ def lire_blocs_fichier(chemin):
             ligne = ligne_nl.rstrip("\n")
             lignes_info.append((ligne.strip(), cur + len(ligne)))
             cur += len(ligne_nl)
-        idx_premiere_video, videos_bloc, pos_fin_contenu = None, [], m.end()
+        idx_prem_vid, videos_bloc, pos_fin_contenu = None, [], m.end()
         for idx, (l, fin_pos) in enumerate(lignes_info):
             if not l or l.startswith(("#", "📊", "🔍", "📋")) or l.lower() in ignores:
                 continue
             pos_fin_contenu = fin_pos
             if est_lien_video(l) or l.lower().endswith(EXTENSIONS_OK):
-                if idx_premiere_video is None:
-                    idx_premiere_video = idx
+                if idx_prem_vid is None:
+                    idx_prem_vid = idx
                 code_v = ""
                 for j in range(idx - 1, -1, -1):
                     lj = lignes_info[j][0]
@@ -402,51 +407,46 @@ def lire_blocs_fichier(chemin):
                             code_v = lj
                         break
                 videos_bloc.append((code_v, l))
-        idx_code_avant_video = None
-        if idx_premiere_video is not None:
-            for j in range(idx_premiere_video - 1, -1, -1):
+        idx_code_av = None
+        if idx_prem_vid is not None:
+            for j in range(idx_prem_vid - 1, -1, -1):
                 if lignes_info[j][0]:
                     if not lignes_info[j][0].lower().startswith("http"):
-                        idx_code_avant_video = j
+                        idx_code_av = j
                     break
         nom, lien, pos_fin_entete = "", "", m.end()
-        limite = idx_premiere_video if idx_premiere_video is not None else len(lignes_info)
+        limite = idx_prem_vid if idx_prem_vid is not None else len(lignes_info)
         for idx in range(limite):
             l, fin_pos = lignes_info[idx]
             if not l or l.startswith(("#", "📊", "🔍", "📋")) or l.lower() in ignores:
                 continue
-            if idx == idx_code_avant_video and (nom or (idx > 0 and lignes_info[idx - 1][0] == "")):
+            if idx == idx_code_av and (nom or (idx > 0 and lignes_info[idx - 1][0] == "")):
                 continue
             if l.lower().startswith("http"):
                 if not lien:
-                    lien = nettoyer_lien_profil(l)
-                    pos_fin_entete = fin_pos
+                    lien, pos_fin_entete = nettoyer_lien_profil(l), fin_pos
             elif not nom:
-                nom = l
-                pos_fin_entete = fin_pos
-        blocs.append({
-            "idx": i, "nom": nom, "lien": lien, "videos": videos_bloc,
-            "pos_fin_entete": pos_fin_entete, "pos_fin_contenu": pos_fin_contenu,
-        })
+                nom, pos_fin_entete = l, fin_pos
+        blocs.append({"idx": i, "nom": nom, "lien": lien, "videos": videos_bloc, "pos_fin_entete": pos_fin_entete, "pos_fin_contenu": pos_fin_contenu})
     return blocs
 
 
 def extraire_artistes_fichier(chemin):
     par_cle, ordre = {}, []
     for b in lire_blocs_fichier(chemin):
-        nom, lien, nb_videos = b["nom"], b["lien"], len(b["videos"])
+        nom, lien, nb = b["nom"], b["lien"], len(b["videos"])
         if not nom and not lien:
             continue
         cle = normaliser_texte(nom) if nom else (cle_lien_profil(lien) or lien.lower())
         if cle not in par_cle:
-            par_cle[cle] = [nom, lien, nb_videos]
+            par_cle[cle] = [nom, lien, nb]
             ordre.append(cle)
         else:
             if nom and not par_cle[cle][0]:
                 par_cle[cle][0] = nom
             if lien and not par_cle[cle][1]:
                 par_cle[cle][1] = lien
-            par_cle[cle][2] += nb_videos
+            par_cle[cle][2] += nb
     return [(par_cle[c][0], par_cle[c][1], par_cle[c][2]) for c in ordre]
 
 
@@ -454,95 +454,86 @@ def charger_codes_danse2(chemin):
     banque = {}
     if not os.path.isfile(chemin):
         return banque
-    codes_courants, phrases_courantes, phrase_en_cours = None, [], None
-    ignores_mod = {m.lower() for m in MODELES_A_IGNORER}
+    codes, phrases, ph, ignores = None, [], None, {m.lower() for m in MODELES_A_IGNORER}
 
-    def clore_phrase():
-        nonlocal phrase_en_cours
-        if phrase_en_cours is not None:
-            txt = "\n".join(x for x in phrase_en_cours if x).strip()
-            if txt:
-                phrases_courantes.append(txt)
-        phrase_en_cours = None
+    def clore_ph():
+        nonlocal ph
+        if ph is not None:
+            t = "\n".join(x for x in ph if x).strip()
+            if t:
+                phrases.append(t)
+        ph = None
 
-    def clore_bloc():
-        nonlocal codes_courants, phrases_courantes
-        clore_phrase()
-        if codes_courants is not None and phrases_courantes:
-            for c in codes_courants:
-                cle = normaliser_code(c)
-                if cle not in banque:
-                    banque[cle] = list(phrases_courantes)
-        codes_courants, phrases_courantes = None, []
+    def clore_bl():
+        nonlocal codes, phrases
+        clore_ph()
+        if codes is not None and phrases:
+            for c in codes:
+                banque.setdefault(normaliser_code(c), list(phrases))
+        codes, phrases = None, []
 
     with open(chemin, "r", encoding="utf-8-sig") as f:
-        for ligne_raw in f:
-            l = ligne_raw.strip()
-            if not l or l.startswith("#") or l.lower() in ignores_mod:
+        for raw in f:
+            l = raw.strip()
+            if not l or l.startswith("#") or l.lower() in ignores:
                 continue
             if l.startswith("-"):
-                if codes_courants is None:
-                    continue
-                clore_phrase()
-                phrase_en_cours = [l[1:].strip()]
-            elif phrase_en_cours is not None and (l.startswith("🎶") or "@" in l):
-                phrase_en_cours.append(l)
+                if codes is not None:
+                    clore_ph()
+                    ph = [l[1:].strip()]
+            elif ph is not None and (l.startswith("🎶") or "@" in l):
+                ph.append(l)
             else:
-                clore_bloc()
-                codes_courants = [x.strip() for x in l.split("=") if x.strip()] or None
-    clore_bloc()
+                clore_bl()
+                codes = [x.strip() for x in l.split("=") if x.strip()] or None
+    clore_bl()
     return banque
 
 
 def charger_donnees_bd(db_path):
-    index_nom, index_ecriture, index_profil, liens_contenus, liste_artistes = {}, {}, {}, {}, []
+    idx_n, idx_e, idx_p, liens_ct, liste_art = {}, {}, {}, {}, []
     if not os.path.isfile(db_path):
-        return index_nom, index_ecriture, index_profil, liens_contenus, liste_artistes
+        return idx_n, idx_e, idx_p, liens_ct, liste_art
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
     cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
-    col_idx = {name: i for i, name in enumerate(cols)}
-    counts_ct = dict(cur.execute("SELECT artiste_id, COUNT(*) FROM contenus GROUP BY artiste_id").fetchall())
+    ci = {n: i for i, n in enumerate(cols)}
+    counts = dict(cur.execute("SELECT artiste_id, COUNT(*) FROM contenus GROUP BY artiste_id").fetchall())
     for r in cur.execute("SELECT * FROM artistes").fetchall():
-        art_id = r[col_idx["id"]]
-        art_nom = r[col_idx["nom"]]
-        art_page = r[col_idx["page_code"]]
-        art_lien = r[col_idx["lien_fb"]] if "lien_fb" in col_idx and r[col_idx["lien_fb"]] else ""
-        info = (art_id, art_nom, art_page, counts_ct.get(art_id, 0), art_lien)
-        cles_art = set()
+        aid, anom, apg = r[ci["id"]], r[ci["nom"]], r[ci["page_code"]]
+        alien = r[ci["lien_fb"]] if "lien_fb" in ci and r[ci["lien_fb"]] else ""
+        info, cles = (aid, anom, apg, counts.get(aid, 0), alien), set()
         for c in ("id", "nom", "surnom"):
-            if c in col_idx and r[col_idx[c]]:
-                val = str(r[col_idx[c]])
-                cle, cle_sa = normaliser_texte(val), enlever_accents(val).lower().strip()
-                index_nom.setdefault(cle, []).append(info)
-                cles_art.add(cle)
-                if cle_sa != cle:
-                    index_nom.setdefault(cle_sa, []).append(info)
-                    cles_art.add(cle_sa)
+            if c in ci and r[ci[c]]:
+                v = str(r[ci[c]])
+                k, ksa = normaliser_texte(v), enlever_accents(v).lower().strip()
+                idx_n.setdefault(k, []).append(info)
+                cles.add(k)
+                if ksa != k:
+                    idx_n.setdefault(ksa, []).append(info)
+                    cles.add(ksa)
         for c in ("ecriture", "ecriture2", "ecriture3"):
-            if c in col_idx and r[col_idx[c]] and str(r[col_idx[c]]).strip() not in ("", "0"):
-                val_e = str(r[col_idx[c]])
-                cle_e, cle_e_sa = normaliser_texte(val_e), enlever_accents(val_e).lower().strip()
-                index_ecriture.setdefault(cle_e, []).append(info)
-                cles_art.add(cle_e)
-                if cle_e_sa != cle_e:
-                    index_ecriture.setdefault(cle_e_sa, []).append(info)
-                    cles_art.add(cle_e_sa)
-        kp = cle_lien_profil(art_lien)
+            if c in ci and r[ci[c]] and str(r[ci[c]]).strip() not in ("", "0"):
+                v = str(r[ci[c]])
+                k, ksa = normaliser_texte(v), enlever_accents(v).lower().strip()
+                idx_e.setdefault(k, []).append(info)
+                cles.add(k)
+                if ksa != k:
+                    idx_e.setdefault(ksa, []).append(info)
+                    cles.add(ksa)
+        kp = cle_lien_profil(alien)
         if kp:
-            index_profil.setdefault(kp, []).append(info)
-        liste_artistes.append((info, tuple(cles_art)))
-    for cid, cart_id, cfichier, clien, cart_nom, cart_page in cur.execute("""
+            idx_p.setdefault(kp, []).append(info)
+        liste_art.append((info, tuple(cles)))
+    for _, cart_id, cf, cl, cn, cp in cur.execute("""
         SELECT c.id, c.artiste_id, c.fichier, COALESCE(c.lien_contenu, ''),
                COALESCE(a.nom, c.artiste_id), COALESCE(a.page_code, '')
         FROM contenus c LEFT JOIN artistes a ON a.id = c.artiste_id
         WHERE COALESCE(c.lien_contenu, '') != ''
     """).fetchall():
-        liens_contenus[cle_lien_contenu(clien)] = (
-            cart_id, os.path.basename(cfichier) if cfichier else "?", cart_nom, cart_page
-        )
+        liens_ct[cle_lien_contenu(cl)] = (cart_id, os.path.basename(cf) if cf else "?", cn, cp)
     conn.close()
-    return index_nom, index_ecriture, index_profil, liens_contenus, liste_artistes
+    return idx_n, idx_e, idx_p, liens_ct, liste_art
 
 
 class AspirateurApp:
@@ -554,75 +545,52 @@ class AspirateurApp:
         self.root.attributes("-topmost", True)
 
         self.fichier_sortie = FICHIER_SORTIE.strip() or "liste.txt"
-        self.banque_codes = {}
-        self.index_nom = {}
-        self.index_ecriture = {}
-        self.index_profil = {}
-        self.liens_contenus = {}
-        self.liste_artistes_bd = []
-        self.liens_session = {}
+        self.banque_codes, self.index_nom, self.index_ecriture = {}, {}, {}
+        self.index_profil, self.liens_contenus, self.liste_artistes_bd, self.liens_session = {}, {}, [], {}
 
-        self.artiste_nom = None
-        self.artiste_bd = None
-        self.nom_auto_bd = False
-        self.lien_profil = ""
-        self.videos = []
-        self.videos_existantes_bloc = []
+        self.artiste_nom, self.artiste_bd, self.nom_auto_bd, self.lien_profil = None, None, False, ""
+        self.videos, self.videos_existantes_bloc = [], []
         self.videos_transit = charger_transit(FICHIER_TRANSIT)
-        self.bloc_cible_idx = None
-        self.bloc_cible_nom = ""
-        self.bloc_cible_lien = ""
-        self.bloc_ouvert_disque = False
-        self.nom_ecrit_disque = False
-        self.profil_ecrit_disque = False
-        self.en_saisie = False
-        self.aspiration_active = True
+        self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = None, "", ""
+        self.bloc_ouvert_disque = self.nom_ecrit_disque = self.profil_ecrit_disque = False
+        self.en_saisie, self.aspiration_active = False, True
         self.nb_blocs_ecrits = 0
         self.nb_artistes_fichier = compter_artistes_avec_videos(self.fichier_sortie)
         self.dernier_temps_termine = time.monotonic()
 
-        self.video_active_url = ""
-        self.video_active_code = ""
-        self.video_active_conflit = None
-        self.video_active_dans_transit = False
-        self.video_active_num = 1
-        self.video_active_tab_id = ""
-        self.video_active_ts = 0.0
-        self._toast_win = None
-        self._toast_timer = None
-        self._autosave_timer = None
-        self._autosave_cb = None
+        self.video_active_url = self.video_active_code = self.video_active_tab_id = ""
+        self.video_active_conflit, self.video_active_dans_transit = None, False
+        self.video_active_num, self.video_active_ts = 1, 0.0
+        self.tabs_profils = {}  # {tab_id: {"nom": str, "lien": str, "info_bd": tuple|None, "hwnd": int|None}}
 
-        self.var_pv = tk.IntVar(value=0)
-        self.var_pp = tk.IntVar(value=0)
+        self._toast_win = self._toast_timer = self._autosave_timer = self._autosave_cb = None
+        self.var_pv, self.var_pp = tk.IntVar(value=0), tk.IntVar(value=0)
         self.var_recherche_artiste = tk.StringVar(value="")
         self.var_code_actif = tk.StringVar(value="")
         self.var_nom_video_actif = tk.StringVar(value="")
 
-        self.queue_events = queue.Queue()
-        self.http_server = None
-
+        self.queue_events, self.http_server = queue.Queue(), None
         self.recharger_references(silent=True)
         self.dernier_seq = _user32.GetClipboardSequenceNumber()
         self.dernier_clip = lire_presse_papier(self.root) or ""
-        self.dernier_clip_ts = 0.0
-        self._essais_vide = 0
-        self._hwnd_retour = None
+        self.dernier_clip_ts, self._essais_vide, self._hwnd_retour = 0.0, 0, None
 
         if AUTO_VISITE_CHROME == 1:
             self._demarrer_serveur_visites()
 
-        print("⚡ ASPIRATEUR PRESSE-PAPIER BLUE MUSIC ACTIF (CLIC VIDÉO + AUTOSAVE + TOAST + FILTRE FB) !")
-        print(f"📄 Sortie : {self.fichier_sortie} ({self.nb_artistes_fichier} artiste(s) avec vidéos) | Codes : {FICHIER_CODES_PHRASES} ({len(self.banque_codes)} code(s))")
-        if FILTRER_SOURCE_COPIE == 1:
-            mode_txt = f"Sites autorisés : {SITES_AUTORISES}" if MODE_FACEBOOK_SEULEMENT == 1 else "Tout sauf bloqués"
-            print(f"🛡️ Filtre source ACTIF | {mode_txt}")
-        if self.videos_transit:
-            print(f"⏳ {len(self.videos_transit)} vidéo(s) en attente dans {FICHIER_TRANSIT}")
-
+        print("⚡ ASPIRATEUR BLUE MUSIC ACTIF (CLIC VIDÉO + AUTOSAVE + TOAST + PROTECTION NOTEPAD++) !")
+        print(f"📄 Sortie : {self.fichier_sortie} ({self.nb_artistes_fichier} artiste(s)) | Codes : {len(self.banque_codes)}")
         self._afficher_vue_attente()
         self.root.protocol("WM_DELETE_WINDOW", self._quitter)
         self.root.after(INTERVALLE_MS, self._boucle_clipboard)
+
+    def _sauver_tab_profil(self, tab_id, nom, lien, info_bd):
+        if not tab_id:
+            return
+        ancien = self.tabs_profils.get(tab_id, {})
+        hwnd_actuel = hwnd_navigateur_actif()
+        hwnd_tab = hwnd_actuel if hwnd_actuel is not None else ancien.get("hwnd")
+        self.tabs_profils[tab_id] = {"nom": nom, "lien": lien, "info_bd": info_bd, "hwnd": hwnd_tab}
 
     def _afficher_toast(self, message, bg="#15803d", fg="#ffffff", duree_ms=2300):
         try:
@@ -643,22 +611,16 @@ class AspirateurApp:
             tw.overrideredirect(True)
             tw.attributes("-topmost", True)
             tw.configure(bg=bg)
-            tk.Label(
-                tw, text=message, bg=bg, fg=fg,
-                font=("Segoe UI", 10, "bold"), padx=14, pady=8,
-                wraplength=LARGEUR_POPUP - 20, justify="left"
-            ).pack()
+            tk.Label(tw, text=message, bg=bg, fg=fg, font=("Segoe UI", 10, "bold"), padx=14, pady=8, wraplength=LARGEUR_POPUP - 20, justify="left").pack()
             tw.update_idletasks()
-            rx, ry = self.root.winfo_x(), self.root.winfo_y()
-            rw = self.root.winfo_width() or LARGEUR_POPUP
+            rx, ry, rw = self.root.winfo_x(), self.root.winfo_y(), self.root.winfo_width() or LARGEUR_POPUP
             tw.geometry(f"+{max(10, rx + rw - tw.winfo_reqwidth())}+{max(10, ry - tw.winfo_reqheight() - 8)}")
             self._toast_win = tw
 
             def fermer():
                 try:
                     if self._toast_win is tw:
-                        self._toast_win = None
-                        self._toast_timer = None
+                        self._toast_win = self._toast_timer = None
                     tw.destroy()
                 except Exception:
                     pass
@@ -670,85 +632,76 @@ class AspirateurApp:
     def _demarrer_serveur_visites(self):
         app = self
 
-        class VisiteHandler(BaseHTTPRequestHandler):
-            def _envoyer_json(self, code, payload):
-                raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type")
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
+        class Handler(BaseHTTPRequestHandler):
+            def _json(self, code, payload):
+                try:
+                    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                    self.send_response(code)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
+                    self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return
 
             def do_OPTIONS(self):
-                self._envoyer_json(200, {"ok": True})
+                self._json(200, {"ok": True})
 
             def do_GET(self):
                 if self.path.startswith("/ping"):
-                    self._envoyer_json(200, {
-                        "ok": True,
-                        "actif": app.aspiration_active,
-                        "fichier": app.fichier_sortie,
-                        "video_sans_code": bool(app.video_active_url and not app.video_active_code),
-                    })
+                    self._json(200, {"ok": True, "actif": app.aspiration_active, "fichier": app.fichier_sortie})
                     return
-                self._envoyer_json(404, {"ok": False})
+                self._json(404, {"ok": False})
 
             def _enfiler(self, kind, data):
                 ev, res = threading.Event(), {}
                 app.queue_events.put((kind, data, ev, res))
                 if ev.wait(timeout=1.5):
-                    self._envoyer_json(200, res)
+                    self._json(200, res)
                 else:
-                    self._envoyer_json(200, {"ok": True, "en_attente": True, "message": "En file d'attente"})
+                    self._json(200, {"ok": True, "en_attente": True})
 
             def do_POST(self):
                 try:
-                    longueur = int(self.headers.get("Content-Length", "0"))
-                    data = json.loads(self.rfile.read(longueur).decode("utf-8", errors="replace") or "{}")
+                    n = int(self.headers.get("Content-Length", "0"))
+                    data = json.loads(self.rfile.read(n).decode("utf-8", errors="replace") or "{}")
                 except Exception:
-                    self._envoyer_json(400, {"ok": False, "message": "JSON invalide"})
+                    self._json(400, {"ok": False})
                     return
                 if self.path.startswith("/visite"):
-                    nom = nettoyer_texte_clipboard(str(data.get("nom", "")))
                     url = nettoyer_texte_clipboard(str(data.get("url", "")))
                     if not url or not url.lower().startswith("http"):
-                        self._envoyer_json(400, {"ok": False, "message": "URL invalide"})
+                        self._json(400, {"ok": False})
                         return
-                    self._enfiler("visite", {"nom": nom, "url": url})
-                    return
-                if self.path.startswith("/video"):
+                    self._enfiler("visite", {"nom": nettoyer_texte_clipboard(str(data.get("nom", ""))), "url": url, "tab_id": nettoyer_texte_clipboard(str(data.get("tab_id", "")))})
+                elif self.path.startswith("/video"):
                     url = nettoyer_texte_clipboard(str(data.get("url", "")))
                     if not url or not est_lien_video(url):
-                        self._envoyer_json(400, {"ok": False, "message": "URL vidéo invalide"})
+                        self._json(400, {"ok": False})
                         return
-                    self._enfiler("video", {
-                        "url": url,
-                        "nom": nettoyer_texte_clipboard(str(data.get("nom", ""))),
-                        "profil_url": nettoyer_texte_clipboard(str(data.get("profil_url", ""))),
-                        "tab_id": nettoyer_texte_clipboard(str(data.get("tab_id", ""))),
-                    })
-                    return
-                if self.path.startswith("/onglet"):
-                    self._enfiler("onglet", {
-                        "url": nettoyer_texte_clipboard(str(data.get("url", ""))),
-                        "tab_id": nettoyer_texte_clipboard(str(data.get("tab_id", ""))),
-                    })
-                    return
-                self._envoyer_json(404, {"ok": False})
+                    self._enfiler("video", {"url": url, "nom": nettoyer_texte_clipboard(str(data.get("nom", ""))), "profil_url": nettoyer_texte_clipboard(str(data.get("profil_url", ""))), "tab_id": nettoyer_texte_clipboard(str(data.get("tab_id", "")))})
+                elif self.path.startswith("/onglet"):
+                    self._enfiler("onglet", {"url": nettoyer_texte_clipboard(str(data.get("url", ""))), "tab_id": nettoyer_texte_clipboard(str(data.get("tab_id", "")))})
+                elif self.path.startswith("/quitte"):
+                    # Laisse 0,25s à Windows pour mettre à jour GetForegroundWindow (évite la course quand on va sur Notepad++)
+                    time.sleep(0.25)
+                    self._enfiler("quitte", {"url": nettoyer_texte_clipboard(str(data.get("url", ""))), "tab_id": nettoyer_texte_clipboard(str(data.get("tab_id", "")))})
+                else:
+                    self._json(404, {"ok": False})
 
-            def log_message(self, format, *args):
+            def log_message(self, *args):
                 return
 
         try:
-            self.http_server = ThreadingHTTPServer(("127.0.0.1", PORT_AUTO_VISITE), VisiteHandler)
+            self.http_server = ThreadingHTTPServer(("127.0.0.1", PORT_AUTO_VISITE), Handler)
             threading.Thread(target=self.http_server.serve_forever, daemon=True).start()
-            print(f"🌐 Serveur local actif sur http://127.0.0.1:{PORT_AUTO_VISITE} (/visite, /video, /onglet)")
+            print(f"🌐 Serveur actif sur http://127.0.0.1:{PORT_AUTO_VISITE} (/visite, /video, /onglet, /quitte)")
         except OSError as e:
             self.http_server = None
-            print(f"⚠️ Port {PORT_AUTO_VISITE} occupé — auto-visite désactivée ({e}).")
+            print(f"⚠️ Port {PORT_AUTO_VISITE} occupé ({e}).")
 
     def _traiter_queue_events(self):
         while not self.queue_events.empty():
@@ -758,18 +711,16 @@ class AspirateurApp:
                 break
             try:
                 if kind == "visite":
-                    res.update(self._enregistrer_visite_auto(data["nom"], data["url"]))
+                    res.update(self._enregistrer_visite_auto(data["nom"], data["url"], tab_id=data.get("tab_id", "")))
                 elif kind == "video":
-                    res.update(self._enregistrer_video_auto(
-                        data["url"], nom=data["nom"], profil_url=data["profil_url"], tab_id=data["tab_id"]
-                    ))
+                    res.update(self._enregistrer_video_auto(data["url"], nom=data["nom"], profil_url=data["profil_url"], tab_id=data["tab_id"]))
                 elif kind == "onglet":
                     res.update(self._traiter_changement_onglet(url=data["url"], tab_id=data["tab_id"]))
-                else:
-                    res.update({"ok": False, "message": f"Type inconnu: {kind}"})
+                elif kind == "quitte":
+                    res.update(self._traiter_quitte_onglet(url=data["url"], tab_id=data["tab_id"]))
             except Exception as e:
-                print(f"⚠️ Erreur événement ({kind}) : {e}")
-                res.update({"ok": False, "message": f"Erreur: {e}"})
+                print(f"⚠️ Erreur ({kind}) : {e}")
+                res.update({"ok": False})
             finally:
                 ev.set()
 
@@ -780,26 +731,147 @@ class AspirateurApp:
             raw = fb.read()
         a_bom = raw.startswith(b"\xef\xbb\xbf")
         brut = (raw[3:] if a_bom else raw).decode("utf-8", errors="replace")
-        nl = "\r\n" if "\r\n" in brut else "\n"
-        return a_bom, nl, brut.replace("\r\n", "\n").split("\n")
+        return a_bom, ("\r\n" if "\r\n" in brut else "\n"), brut.replace("\r\n", "\n").split("\n")
 
     def _ecrire_fichier_lignes_atomique(self, chemin, a_bom, nl, lignes):
-        data = nl.join(lignes).encode("utf-8")
-        if a_bom:
-            data = b"\xef\xbb\xbf" + data
-        tmp_path = chemin + ".tmp"
-        with open(tmp_path, "wb") as ft:
+        data = (b"\xef\xbb\xbf" if a_bom else b"") + nl.join(lignes).encode("utf-8")
+        tmp = chemin + ".tmp"
+        with open(tmp, "wb") as ft:
             ft.write(data)
             ft.flush()
             os.fsync(ft.fileno())
-        os.replace(tmp_path, chemin)
+        os.replace(tmp, chemin)
+
+    def _supprimer_bloc_fichier_par_idx(self, bloc_idx):
+        if not os.path.isfile(self.fichier_sortie):
+            return False
+        try:
+            with open(self.fichier_sortie, "rb") as fb:
+                raw = fb.read()
+            a_bom = raw.startswith(b"\xef\xbb\xbf")
+            brut = (raw[3:] if a_bom else raw).decode("utf-8", errors="replace")
+            nl = "\r\n" if "\r\n" in brut else "\n"
+            texte = brut.replace("\r\n", "\n")
+            matches = list(MOTIF_SEPARATEUR_ETOILES.finditer(texte))
+            if not (0 <= bloc_idx < len(matches)):
+                return False
+            debut = matches[bloc_idx].start()
+            fin = matches[bloc_idx + 1].start() if (bloc_idx + 1) < len(matches) else len(texte)
+            nouveau = texte[:debut] + texte[fin:]
+            nouveau = ((nouveau.rstrip("\n") + "\n") if nouveau.strip() else "") if fin == len(texte) else re.sub(r"\n{4,}", "\n\n\n", nouveau)
+            data = (b"\xef\xbb\xbf" if a_bom else b"") + nouveau.replace("\n", nl).encode("utf-8")
+            tmp = self.fichier_sortie + ".tmp"
+            with open(tmp, "wb") as ft:
+                ft.write(data)
+                ft.flush()
+                os.fsync(ft.fileno())
+            os.replace(tmp, self.fichier_sortie)
+            self.nb_artistes_fichier = compter_artistes_avec_videos(self.fichier_sortie)
+            return True
+        except Exception as e:
+            print(f"⚠️ Erreur suppression bloc : {e}")
+            return False
+
+    def _supprimer_videos_sans_code_du_bloc(self, bloc_idx, urls_sans_code):
+        cles = {cle_lien_contenu(u) for u in urls_sans_code if u}
+        if not cles or not os.path.isfile(self.fichier_sortie):
+            return 0
+        try:
+            with open(self.fichier_sortie, "rb") as fb:
+                raw = fb.read()
+            a_bom = raw.startswith(b"\xef\xbb\xbf")
+            brut = (raw[3:] if a_bom else raw).decode("utf-8", errors="replace")
+            nl = "\r\n" if "\r\n" in brut else "\n"
+            texte = brut.replace("\r\n", "\n")
+            matches = list(MOTIF_SEPARATEUR_ETOILES.finditer(texte))
+            if not (0 <= bloc_idx < len(matches)):
+                return 0
+            debut = matches[bloc_idx].start()
+            fin = matches[bloc_idx + 1].start() if (bloc_idx + 1) < len(matches) else len(texte)
+            lignes = texte[debut:fin].split("\n")
+            nb_suppr, i = 0, len(lignes) - 1
+            while i >= 0:
+                l = lignes[i].strip()
+                if l and l.lower().startswith("http") and cle_lien_contenu(l) in cles:
+                    if i == 0 or lignes[i - 1].strip() == "" or lignes[i - 1].strip().lower().startswith("http"):
+                        del lignes[i]
+                        if i > 0 and lignes[i - 1].strip() == "" and (i >= len(lignes) or lignes[i].strip() == ""):
+                            del lignes[i - 1]
+                            i -= 1
+                        nb_suppr += 1
+                i -= 1
+            if nb_suppr == 0:
+                return 0
+            data = (b"\xef\xbb\xbf" if a_bom else b"") + (texte[:debut] + "\n".join(lignes) + texte[fin:]).replace("\n", nl).encode("utf-8")
+            tmp = self.fichier_sortie + ".tmp"
+            with open(tmp, "wb") as ft:
+                ft.write(data)
+                ft.flush()
+                os.fsync(ft.fileno())
+            os.replace(tmp, self.fichier_sortie)
+            self.nb_artistes_fichier = compter_artistes_avec_videos(self.fichier_sortie)
+            return nb_suppr
+        except Exception as e:
+            print(f"⚠️ Erreur suppression vidéos sans code : {e}")
+            return 0
+
+    def _analyser_et_nettoyer_bloc(self, nom="", lien="", info_bd=None, autoriser_nettoyage=True):
+        res = {"trouve": False, "supprime_bloc": False, "supprimes_sans_code": 0, "nb_avec_code": 0, "fermer_onglet": False, "message": ""}
+        if not nom and not lien and not info_bd:
+            return res
+        bloc = self._trouver_bloc_dans_fichier(nom=nom or None, lien=lien or None, info_bd=info_bd)
+        if not bloc:
+            return res
+        res["trouve"] = True
+        avec_code = [(c, u) for c, u in bloc["videos"] if (c or "").strip()]
+        sans_code = [(c, u) for c, u in bloc["videos"] if not (c or "").strip()]
+        res["nb_avec_code"] = len(avec_code)
+        nom_aff = raccourcir(bloc["nom"] or nom or lien, 24)
+        est_actif = self._blocs_correspondent(bloc, nom=self.artiste_nom, lien=self.lien_profil, info_bd=self.artiste_bd)
+
+        if autoriser_nettoyage and AUTO_NETTOYER_QUAND_QUITTE == 1:
+            if len(avec_code) == 0:
+                if self._supprimer_bloc_fichier_par_idx(bloc["idx"]):
+                    res["supprime_bloc"], res["supprimes_sans_code"] = True, len(sans_code)
+                    res["message"] = f"🗑️ Artiste supprimé ({'vidéo sans code' if sans_code else 'aucune vidéo'}) : {nom_aff}"
+                    print(f"🗑️ [QUITTE] {res['message']}")
+                    if est_actif:
+                        self._reset_etat_actif_memoire()
+                    return res
+            elif sans_code:
+                nb_s = self._supprimer_videos_sans_code_du_bloc(bloc["idx"], [u for _, u in sans_code])
+                if nb_s > 0:
+                    res["supprimes_sans_code"] = nb_s
+                    res["message"] = f"🧹 {nb_s} vidéo(s) sans code retirée(s) ({nom_aff} gardé)"
+                    print(f"🧹 [QUITTE] {res['message']}")
+                    if est_actif:
+                        cles_s = {cle_lien_contenu(u) for _, u in sans_code}
+                        self.videos_existantes_bloc = [v for v in self.videos_existantes_bloc if cle_lien_contenu(v[1]) not in cles_s]
+                        if self.video_active_url and not self.video_active_code and cle_lien_contenu(self.video_active_url) in cles_s:
+                            self.video_active_url = self.video_active_code = self.video_active_tab_id = ""
+                            self.video_active_conflit, self.video_active_ts = None, 0.0
+
+        if AUTO_FERMER_ONGLET_COMPLET == 1 and len(avec_code) >= NB_VIDEOS_FERMER_ONGLET:
+            res["fermer_onglet"] = True
+            print(f"🚪 [QUITTE] {nom_aff} a déjà {len(avec_code)} vidéos -> fermeture auto de l'onglet !")
+        return res
+
+    def _reset_etat_actif_memoire(self):
+        self._annuler_autosave()
+        self.artiste_nom, self.artiste_bd, self.nom_auto_bd, self.lien_profil = None, None, False, ""
+        self.videos, self.videos_existantes_bloc = [], []
+        self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = None, "", ""
+        self.bloc_ouvert_disque = self.nom_ecrit_disque = self.profil_ecrit_disque = False
+        self.video_active_url = self.video_active_code = self.video_active_tab_id = ""
+        self.video_active_conflit, self.video_active_dans_transit, self.video_active_ts = None, False, 0.0
+        self.var_pv.set(0)
+        self.var_pp.set(0)
 
     def _remplacer_lien_sans_code(self, ancien_url, nouveau_url, dans_transit=False):
         cle_anc = cle_lien_contenu(ancien_url)
         if dans_transit:
             for idx in range(len(self.videos_transit) - 1, -1, -1):
-                c, u = self.videos_transit[idx]
-                if not c and cle_lien_contenu(u) == cle_anc:
+                if not self.videos_transit[idx][0] and cle_lien_contenu(self.videos_transit[idx][1]) == cle_anc:
                     self.videos_transit[idx] = ("", nouveau_url)
                     sauver_transit(self.videos_transit, FICHIER_TRANSIT)
                     return True
@@ -822,8 +894,7 @@ class AspirateurApp:
             return False
         if dans_transit:
             for idx in range(len(self.videos_transit) - 1, -1, -1):
-                c, u = self.videos_transit[idx]
-                if not c and cle_lien_contenu(u) == cle_c:
+                if not self.videos_transit[idx][0] and cle_lien_contenu(self.videos_transit[idx][1]) == cle_c:
                     self.videos_transit.pop(idx)
                     sauver_transit(self.videos_transit, FICHIER_TRANSIT)
                     return True
@@ -847,9 +918,8 @@ class AspirateurApp:
         cle_c = cle_lien_contenu(url)
         if dans_transit:
             for idx in range(len(self.videos_transit) - 1, -1, -1):
-                c, u = self.videos_transit[idx]
-                if cle_lien_contenu(u) == cle_c:
-                    self.videos_transit[idx] = (nouveau_code, u)
+                if cle_lien_contenu(self.videos_transit[idx][1]) == cle_c:
+                    self.videos_transit[idx] = (nouveau_code, self.videos_transit[idx][1])
                     sauver_transit(self.videos_transit, FICHIER_TRANSIT)
                     return True
             self.videos_transit.append((nouveau_code, url))
@@ -890,22 +960,60 @@ class AspirateurApp:
         self._annuler_autosave()
         supprime = False
         if self.video_active_url and not self.video_active_code:
-            supprime = self._supprimer_lien_sans_code(
-                self.video_active_url, dans_transit=self.video_active_dans_transit
-            )
+            supprime = self._supprimer_lien_sans_code(self.video_active_url, dans_transit=self.video_active_dans_transit)
             if supprime:
                 print(f"🧹 Lien sans code supprimé : {raccourcir(self.video_active_url, 55)}")
-        self.video_active_url = ""
-        self.video_active_code = ""
-        self.video_active_conflit = None
-        self.video_active_dans_transit = False
-        self.video_active_tab_id = ""
-        self.video_active_ts = 0.0
+        self.video_active_url = self.video_active_code = self.video_active_tab_id = ""
+        self.video_active_conflit, self.video_active_dans_transit, self.video_active_ts = None, False, 0.0
         return supprime
+
+    def _traiter_quitte_onglet(self, url="", tab_id=""):
+        if not self.aspiration_active:
+            return {"ok": True, "fermer_onglet": False}
+
+        # VERROU 1 : si l'utilisateur est passé sur Notepad++, CMD, popup Python, Explorateur, etc. -> IGNORER !
+        fg_exe, _ = infos_fenetre_active()
+        fg_hwnd = _user32.GetForegroundWindow()
+        if not fg_hwnd or _user32.IsIconic(fg_hwnd) or fg_exe not in NAVIGATEURS_LOW:
+            print(f"🛡️ [QUITTE IGNORÉ] Fenêtre active : {fg_exe or 'inconnue'} (pas un autre onglet)")
+            return {"ok": True, "fermer_onglet": False}
+
+        info_tab = self.tabs_profils.get(tab_id) if tab_id else None
+        # VERROU 2 : si l'utilisateur est passé sur une AUTRE fenêtre Chrome (ex: autre profil) -> IGNORER !
+        if info_tab and info_tab.get("hwnd") and fg_hwnd != info_tab["hwnd"]:
+            print("🛡️ [QUITTE IGNORÉ] Autre fenêtre Chrome active (tu n'as pas quitté cet onglet)")
+            return {"ok": True, "fermer_onglet": False}
+
+        self._flush_autosave_si_pret()
+        # VERROU 3 : si on vient tout juste de cliquer une vidéo qui s'ouvre dans un nouvel onglet, ne rien supprimer
+        if tab_id and self.video_active_tab_id == tab_id and self.video_active_url and not self.video_active_code and (time.monotonic() - self.video_active_ts) < 2.5:
+            return {"ok": True, "fermer_onglet": False}
+
+        if info_tab:
+            nom, lien, info_bd = info_tab.get("nom", ""), info_tab.get("lien", ""), info_tab.get("info_bd")
+        elif url and cle_lien_profil(url):
+            lien = nettoyer_lien_profil(url)
+            info_bd = self._trouver_artiste_par_profil(lien)
+            nom = info_bd[1] if info_bd else ""
+        else:
+            return {"ok": True, "fermer_onglet": False}
+
+        res = self._analyser_et_nettoyer_bloc(nom=nom, lien=lien, info_bd=info_bd, autoriser_nettoyage=True)
+        if res["fermer_onglet"]:
+            self.tabs_profils.pop(tab_id, None)
+            msg_f = f"🚪 Onglet fermé ({raccourcir(nom or lien, 20)} : {res['nb_avec_code']}v OK)"
+            self._afficher_toast(msg_f, bg="#0f766e")
+            if not (self.video_active_url and not self.video_active_code):
+                self._afficher_vue_attente(msg_f, coul_extra="#86efac")
+        elif res["message"]:
+            self._afficher_toast(res["message"], bg="#b45309" if res["supprime_bloc"] else "#52525b")
+            if not (self.video_active_url and not self.video_active_code):
+                self._afficher_vue_attente(res["message"], coul_extra="#fde047")
+        return {"ok": True, **res}
 
     def _traiter_changement_onglet(self, url="", tab_id=""):
         if not self.aspiration_active:
-            return {"ok": True, "pause": True, "supprime": False}
+            return {"ok": True, "supprime": False}
         self._flush_autosave_si_pret()
         if not (self.video_active_url and not self.video_active_code):
             return {"ok": True, "supprime": False}
@@ -925,18 +1033,20 @@ class AspirateurApp:
 
     def _enregistrer_video_auto(self, url_recue, nom="", profil_url="", tab_id=""):
         if not self.aspiration_active:
-            return {"ok": True, "pause": True, "saved": False, "message": "Aspiration en pause"}
+            return {"ok": True, "pause": True, "saved": False}
         if profil_url:
-            profil_propre = nettoyer_lien_profil(profil_url)
-            kp_clic = cle_lien_profil(profil_propre)
+            pp = nettoyer_lien_profil(profil_url)
+            kp_clic = cle_lien_profil(pp)
             kp_actif = cle_lien_profil(self.lien_profil) if self.lien_profil else None
             if kp_clic and (not self.lien_profil or kp_clic != kp_actif):
-                self._enregistrer_visite_auto(nom, profil_propre)
+                self._enregistrer_visite_auto(nom, pp, tab_id=tab_id)
+            elif tab_id and kp_clic:
+                self._sauver_tab_profil(tab_id, nom or self.artiste_nom or "", pp, self.artiste_bd)
         return self._traiter_lien_video(url_recue, tab_id=tab_id, source="clic")
 
-    def _enregistrer_visite_auto(self, nom_recu, url_recue):
+    def _enregistrer_visite_auto(self, nom_recu, url_recue, tab_id=""):
         if not self.aspiration_active:
-            return {"ok": True, "pause": True, "saved": False, "message": "Aspiration en pause"}
+            return {"ok": True, "pause": True, "saved": False}
         profil_propre = nettoyer_lien_profil(url_recue)
         kp_nouveau = cle_lien_profil(profil_propre)
         nom_propre = next((l.strip() for l in nom_recu.splitlines() if l.strip()), "")
@@ -944,12 +1054,9 @@ class AspirateurApp:
         existe_bd = info_bd is not None
         nom_affiche = nom_propre or (info_bd[1] if info_bd else profil_propre)
 
-        meme_profil_actif = bool(self.lien_profil and kp_nouveau and kp_nouveau == cle_lien_profil(self.lien_profil))
-        meme_nom_actif = bool(nom_propre and self.artiste_nom and (
-            normaliser_texte(nom_propre) == normaliser_texte(self.artiste_nom)
-            or enlever_accents(nom_propre).lower().strip() == enlever_accents(self.artiste_nom).lower().strip()
-        ))
-        if meme_profil_actif or (meme_nom_actif and not self.lien_profil):
+        meme_profil = bool(self.lien_profil and kp_nouveau and kp_nouveau == cle_lien_profil(self.lien_profil))
+        meme_nom = bool(nom_propre and self.artiste_nom and (normaliser_texte(nom_propre) == normaliser_texte(self.artiste_nom) or enlever_accents(nom_propre).lower().strip() == enlever_accents(self.artiste_nom).lower().strip()))
+        if meme_profil or (meme_nom and not self.lien_profil):
             modifie = False
             if nom_propre and not self.artiste_nom:
                 self.artiste_nom = nom_propre
@@ -961,29 +1068,19 @@ class AspirateurApp:
                 modifie = True
             if info_bd and not self.artiste_bd:
                 self.artiste_bd = info_bd
-            if existe_bd:
-                msg, coul = f"⚠️ EXISTE DÉJÀ EN BD : {info_bd[1]} [{info_bd[2]}, {info_bd[3]}v]", "#fde047"
-            elif self.bloc_cible_idx is not None:
-                msg, coul = f"ℹ️ Bloc actif : {raccourcir(nom_affiche, 26)}", "#ffffff"
-            else:
-                msg, coul = f"💾 Déjà sauvé : {raccourcir(nom_affiche, 26)}", "#86efac"
-            if modifie:
-                print(f"🔄 Visite auto complétée : {self.artiste_nom} | {self.lien_profil}")
-                if not (self.video_active_url and not self.video_active_code):
-                    self._afficher_vue_attente(msg, coul_extra=coul)
-            return {
-                "ok": True, "saved": modifie, "existe_bd": existe_bd,
-                "existe_fichier": self.bloc_cible_idx is not None,
-                "nom": self.artiste_nom or nom_affiche,
-                "page": info_bd[2] if info_bd else "",
-                "nb_videos": info_bd[3] if info_bd else 0,
-                "message": msg,
-            }
+            self._sauver_tab_profil(tab_id, self.artiste_nom or nom_propre, self.lien_profil or profil_propre, self.artiste_bd)
+            msg, coul = (f"⚠️ EXISTE DÉJÀ EN BD : {info_bd[1]} [{info_bd[2]}, {info_bd[3]}v]", "#fde047") if existe_bd else ((f"ℹ️ Bloc actif : {raccourcir(nom_affiche, 26)}", "#ffffff") if self.bloc_cible_idx is not None else (f"💾 Déjà sauvé : {raccourcir(nom_affiche, 26)}", "#86efac"))
+            if modifie and not (self.video_active_url and not self.video_active_code):
+                self._afficher_vue_attente(msg, coul_extra=coul)
+            return {"ok": True, "saved": modifie, "existe_bd": existe_bd, "existe_fichier": self.bloc_cible_idx is not None, "nom": self.artiste_nom or nom_affiche, "page": info_bd[2] if info_bd else "", "nb_videos": info_bd[3] if info_bd else 0, "message": msg}
 
         self._flush_autosave_si_pret()
+        ancien_nom, ancien_lien, ancien_bd = self.artiste_nom, self.lien_profil, self.artiste_bd
         supprime_sans_code = self._nettoyer_video_active_sans_code()
         if self.artiste_nom or self.lien_profil or self.bloc_ouvert_disque or self.videos:
             self._finaliser_bloc()
+        if AUTO_NETTOYER_QUAND_QUITTE == 1 and (ancien_nom or ancien_lien or ancien_bd):
+            self._analyser_et_nettoyer_bloc(nom=ancien_nom or "", lien=ancien_lien or "", info_bd=ancien_bd, autoriser_nettoyage=True)
 
         bloc_existant = self._trouver_bloc_dans_fichier(nom=nom_propre or None, lien=profil_propre, info_bd=info_bd)
         if bloc_existant:
@@ -994,29 +1091,13 @@ class AspirateurApp:
             if profil_propre and not self.profil_ecrit_disque:
                 self.lien_profil = profil_propre
                 self._ecrire_profil_si_besoin()
-            nb_v_fic = len(self.videos_existantes_bloc)
-            if existe_bd:
-                msg, coul = f"⚠️ EXISTE EN BD ({info_bd[2]}, {info_bd[3]}v) & FICHIER ({nb_v_fic}v) — bloc repris !", "#fca5a5"
-            else:
-                msg, coul = f"ℹ️ DÉJÀ DANS {self.fichier_sortie} ({nb_v_fic}v) — bloc repris !", "#ffffff"
-            if self.videos_transit:
-                msg += f" | ⏳ {len(self.videos_transit)}v en transit"
-            if supprime_sans_code:
-                msg += " | 🧹 Lien sans code supprimé"
-            print(f"🌐 [AUTO] {msg} | {self.artiste_nom or profil_propre}")
+            self._sauver_tab_profil(tab_id, self.artiste_nom or nom_propre, self.lien_profil or profil_propre, self.artiste_bd)
+            nb_v = len(self.videos_existantes_bloc)
+            msg, coul = (f"⚠️ EXISTE EN BD ({info_bd[2]}, {info_bd[3]}v) & FICHIER ({nb_v}v) — bloc repris !", "#fca5a5") if existe_bd else (f"ℹ️ DÉJÀ DANS {self.fichier_sortie} ({nb_v}v) — bloc repris !", "#ffffff")
             self._afficher_vue_attente(msg, coul_extra=coul)
-            if supprime_sans_code:
-                self._afficher_toast("🧹 Lien sans code supprimé (nouvel onglet)", bg="#52525b")
-            return {
-                "ok": True, "saved": False, "existe_bd": existe_bd, "existe_fichier": True,
-                "supprime_sans_code": supprime_sans_code, "nom": self.artiste_nom or nom_affiche,
-                "page": info_bd[2] if info_bd else "", "nb_videos": info_bd[3] if info_bd else nb_v_fic,
-                "message": msg,
-            }
+            return {"ok": True, "saved": False, "existe_bd": existe_bd, "existe_fichier": True, "supprime_sans_code": supprime_sans_code, "nom": self.artiste_nom or nom_affiche, "page": info_bd[2] if info_bd else "", "nb_videos": info_bd[3] if info_bd else nb_v, "message": msg}
 
-        self.artiste_nom = nom_propre or (info_bd[1] if info_bd else "")
-        self.lien_profil = profil_propre
-        self.artiste_bd = info_bd
+        self.artiste_nom, self.lien_profil, self.artiste_bd = nom_propre or (info_bd[1] if info_bd else ""), profil_propre, info_bd
         self.nom_auto_bd = not bool(nom_propre) and bool(info_bd)
         self.videos, self.videos_existantes_bloc = [], []
         self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = None, "", ""
@@ -1027,35 +1108,21 @@ class AspirateurApp:
         bloc_cree = self._trouver_bloc_dans_fichier(nom=self.artiste_nom or None, lien=self.lien_profil, info_bd=info_bd)
         if bloc_cree:
             self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = bloc_cree["idx"], bloc_cree["nom"], bloc_cree["lien"]
-        if existe_bd:
-            msg, coul = f"⚠️ EXISTE DÉJÀ EN BD ({info_bd[2]}, {info_bd[3]}v) — sauvé quand même !", "#fca5a5"
-        else:
-            msg, coul = f"💾 Auto-sauvé : {raccourcir(self.artiste_nom or profil_propre, 28)}", "#86efac"
-        if self.videos_transit:
-            msg += f" | ⏳ {len(self.videos_transit)}v en transit"
-        if supprime_sans_code:
-            msg += " | 🧹 Lien sans code supprimé"
-        print(f"🌐 [AUTO] {msg} | {self.lien_profil}")
+        self._sauver_tab_profil(tab_id, self.artiste_nom or nom_propre, self.lien_profil or profil_propre, self.artiste_bd)
+        msg, coul = (f"⚠️ EXISTE DÉJÀ EN BD ({info_bd[2]}, {info_bd[3]}v) — sauvé quand même !", "#fca5a5") if existe_bd else (f"💾 Auto-sauvé : {raccourcir(self.artiste_nom or profil_propre, 28)}", "#86efac")
         self._afficher_vue_attente(msg, coul_extra=coul)
-        if supprime_sans_code:
-            self._afficher_toast("🧹 Lien sans code supprimé (nouvel onglet)", bg="#52525b")
-        return {
-            "ok": True, "saved": True, "existe_bd": existe_bd, "existe_fichier": False,
-            "supprime_sans_code": supprime_sans_code, "nom": self.artiste_nom or nom_affiche,
-            "page": info_bd[2] if info_bd else "", "nb_videos": info_bd[3] if info_bd else 0,
-            "message": msg,
-        }
+        return {"ok": True, "saved": True, "existe_bd": existe_bd, "existe_fichier": False, "supprime_sans_code": supprime_sans_code, "nom": self.artiste_nom or nom_affiche, "page": info_bd[2] if info_bd else "", "nb_videos": info_bd[3] if info_bd else 0, "message": msg}
 
     def _sauvegarder_fenetre_precedente(self):
-        fg, mon_hwnd = obtenir_fenetre_active(), obtenir_hwnd_fenetre(self.root)
-        if fg and fg != mon_hwnd:
+        fg, mon = obtenir_fenetre_active(), obtenir_hwnd_fenetre(self.root)
+        if fg and fg != mon:
             self._hwnd_retour = fg
 
     def _restaurer_fenetre_precedente(self):
         if self._hwnd_retour:
-            hwnd = self._hwnd_retour
+            h = self._hwnd_retour
             self._hwnd_retour = None
-            self.root.after(30, lambda: forcer_focus_windows(self.root, cible_hwnd=hwnd))
+            self.root.after(30, lambda: forcer_focus_windows(self.root, cible_hwnd=h))
 
     def _texte_entete_fichier(self):
         self.nb_artistes_fichier = compter_artistes_avec_videos(self.fichier_sortie)
@@ -1074,18 +1141,17 @@ class AspirateurApp:
     def _ajouter_au_fichier(self, texte, avant_nouveau_bloc=False):
         try:
             sep = b""
-            if avant_nouveau_bloc and os.path.isfile(self.fichier_sortie):
-                taille = os.path.getsize(self.fichier_sortie)
-                if taille > 0:
-                    with open(self.fichier_sortie, "rb") as fr:
-                        fr.seek(-min(6, taille), os.SEEK_END)
-                        fin = fr.read().replace(b"\r\n", b"\n")
-                    sep = b"" if fin.endswith(b"\n\n\n") else (b"\r\n" if fin.endswith(b"\n\n") else (b"\r\n\r\n" if fin.endswith(b"\n") else b"\r\n\r\n\r\n"))
+            if avant_nouveau_bloc and os.path.isfile(self.fichier_sortie) and os.path.getsize(self.fichier_sortie) > 0:
+                t = os.path.getsize(self.fichier_sortie)
+                with open(self.fichier_sortie, "rb") as fr:
+                    fr.seek(-min(6, t), os.SEEK_END)
+                    fin = fr.read().replace(b"\r\n", b"\n")
+                sep = b"" if fin.endswith(b"\n\n\n") else (b"\r\n" if fin.endswith(b"\n\n") else (b"\r\n\r\n" if fin.endswith(b"\n") else b"\r\n\r\n\r\n"))
             with open(self.fichier_sortie, "ab") as fa:
                 fa.write(sep + texte.replace("\n", "\r\n").encode("utf-8"))
                 fa.flush()
         except Exception as e:
-            print(f"⚠️ Erreur d'ajout dans '{self.fichier_sortie}' : {e}")
+            print(f"⚠️ Erreur ajout '{self.fichier_sortie}' : {e}")
 
     def _inserer_dans_fichier_a_position(self, pos, insertion):
         if not os.path.isfile(self.fichier_sortie):
@@ -1095,31 +1161,28 @@ class AspirateurApp:
                 raw = fb.read()
             a_bom = raw.startswith(b"\xef\xbb\xbf")
             brut = (raw[3:] if a_bom else raw).decode("utf-8", errors="replace")
-            nl = "\r\n" if "\r\n" in brut else "\n"
-            texte_norm = brut.replace("\r\n", "\n")
-            if pos < 0 or pos > len(texte_norm):
+            nl, tn = ("\r\n" if "\r\n" in brut else "\n"), brut.replace("\r\n", "\n")
+            if pos < 0 or pos > len(tn):
                 return False
-            nouveau_norm = texte_norm[:pos] + insertion + texte_norm[pos:]
-            if len(nouveau_norm) <= len(texte_norm):
+            nv = tn[:pos] + insertion + tn[pos:]
+            if len(nv) <= len(tn):
                 return False
-            data = nouveau_norm.replace("\n", nl).encode("utf-8")
-            if a_bom:
-                data = b"\xef\xbb\xbf" + data
-            tmp_path = self.fichier_sortie + ".tmp"
-            with open(tmp_path, "wb") as ft:
+            data = (b"\xef\xbb\xbf" if a_bom else b"") + nv.replace("\n", nl).encode("utf-8")
+            tmp = self.fichier_sortie + ".tmp"
+            with open(tmp, "wb") as ft:
                 ft.write(data)
                 ft.flush()
                 os.fsync(ft.fileno())
-            os.replace(tmp_path, self.fichier_sortie)
+            os.replace(tmp, self.fichier_sortie)
             return True
         except Exception as e:
-            print(f"⚠️ Erreur d'insertion dans '{self.fichier_sortie}' : {e}")
+            print(f"⚠️ Erreur insertion : {e}")
             return False
 
     def _blocs_correspondent(self, b, nom=None, lien=None, info_bd=None):
         if lien and b["lien"]:
-            kp_a, kp_b = cle_lien_profil(lien), cle_lien_profil(b["lien"])
-            if kp_a and kp_b and kp_a == kp_b:
+            ka, kb = cle_lien_profil(lien), cle_lien_profil(b["lien"])
+            if ka and kb and ka == kb:
                 return True
         if nom and b["nom"]:
             n1, n2 = normaliser_texte(nom), normaliser_texte(b["nom"])
@@ -1130,8 +1193,8 @@ class AspirateurApp:
             if bd_b and bd_b[0] == info_bd[0]:
                 return True
         if info_bd and info_bd[4] and b["lien"]:
-            kp_bd, kp_b = cle_lien_profil(info_bd[4]), cle_lien_profil(b["lien"])
-            if kp_bd and kp_b and kp_bd == kp_b:
+            kd, kb = cle_lien_profil(info_bd[4]), cle_lien_profil(b["lien"])
+            if kd and kb and kd == kb:
                 return True
         return False
 
@@ -1145,10 +1208,8 @@ class AspirateurApp:
         if self.bloc_cible_idx is None:
             return None
         blocs = lire_blocs_fichier(self.fichier_sortie)
-        if 0 <= self.bloc_cible_idx < len(blocs):
-            b = blocs[self.bloc_cible_idx]
-            if self._blocs_correspondent(b, nom=self.bloc_cible_nom, lien=self.bloc_cible_lien, info_bd=self.artiste_bd):
-                return b
+        if 0 <= self.bloc_cible_idx < len(blocs) and self._blocs_correspondent(blocs[self.bloc_cible_idx], nom=self.bloc_cible_nom, lien=self.bloc_cible_lien, info_bd=self.artiste_bd):
+            return blocs[self.bloc_cible_idx]
         for b in reversed(blocs):
             if self._blocs_correspondent(b, nom=self.bloc_cible_nom, lien=self.bloc_cible_lien, info_bd=self.artiste_bd):
                 self.bloc_cible_idx = b["idx"]
@@ -1161,22 +1222,20 @@ class AspirateurApp:
         self.lien_profil = bloc["lien"] or (nettoyer_lien_profil(info_bd[4]) if info_bd and info_bd[4] else "")
         self.artiste_bd = info_bd or (self._trouver_artiste_par_nom(self.artiste_nom) if self.artiste_nom else None) or (self._trouver_artiste_par_profil(self.lien_profil) if self.lien_profil else None)
         self.videos_existantes_bloc, self.videos = list(bloc["videos"]), []
-        self.bloc_ouvert_disque = True
-        self.nom_ecrit_disque, self.profil_ecrit_disque = bool(bloc["nom"]), bool(bloc["lien"])
-        self.nom_auto_bd = False
+        self.bloc_ouvert_disque, self.nom_ecrit_disque, self.profil_ecrit_disque, self.nom_auto_bd = True, bool(bloc["nom"]), bool(bloc["lien"]), False
         self.var_pv.set(0)
         self.var_pp.set(0)
 
     def _ouvrir_entete_disque_si_pret(self):
         if self.bloc_ouvert_disque:
             return
-        nom_a_ecrire = self.artiste_nom or (self.artiste_bd[1] if self.artiste_bd else "")
-        if not nom_a_ecrire and not self.lien_profil:
+        nom_e = self.artiste_nom or (self.artiste_bd[1] if self.artiste_bd else "")
+        if not nom_e and not self.lien_profil:
             return
         flags = (["pv"] if self.var_pv.get() == 1 else []) + (["pp"] if self.var_pp.get() == 1 else [])
         lignes = ["** " + " ".join(flags) if flags else "**"]
-        if nom_a_ecrire:
-            lignes.append(nom_a_ecrire)
+        if nom_e:
+            lignes.append(nom_e)
             self.nom_ecrit_disque = True
         if self.lien_profil:
             lignes.append(self.lien_profil)
@@ -1188,8 +1247,8 @@ class AspirateurApp:
         if not self.artiste_nom or self.nom_ecrit_disque:
             return
         if self.bloc_cible_idx is not None:
-            bloc = self._localiser_bloc_cible()
-            if bloc and self._inserer_dans_fichier_a_position(bloc["pos_fin_entete"], f"\n{self.artiste_nom}"):
+            b = self._localiser_bloc_cible()
+            if b and self._inserer_dans_fichier_a_position(b["pos_fin_entete"], f"\n{self.artiste_nom}"):
                 self.nom_ecrit_disque, self.bloc_cible_nom = True, self.artiste_nom
                 return
         if self.bloc_ouvert_disque:
@@ -1202,8 +1261,8 @@ class AspirateurApp:
         if not self.lien_profil or self.profil_ecrit_disque:
             return
         if self.bloc_cible_idx is not None:
-            bloc = self._localiser_bloc_cible()
-            if bloc and self._inserer_dans_fichier_a_position(bloc["pos_fin_entete"], f"\n{self.lien_profil}"):
+            b = self._localiser_bloc_cible()
+            if b and self._inserer_dans_fichier_a_position(b["pos_fin_entete"], f"\n{self.lien_profil}"):
                 self.profil_ecrit_disque, self.bloc_cible_lien = True, self.lien_profil
                 return
         if self.bloc_ouvert_disque:
@@ -1213,22 +1272,20 @@ class AspirateurApp:
             self._ouvrir_entete_disque_si_pret()
 
     def _ecrire_video_disque(self, code, url):
-        bloc_txt = f"\n\n{code}\n{url}" if code else f"\n\n{url}"
-        ajout_txt = f"\n{code}\n{url}\n" if code else f"\n{url}\n"
+        bloc_txt, ajout_txt = (f"\n\n{code}\n{url}" if code else f"\n\n{url}"), (f"\n{code}\n{url}\n" if code else f"\n{url}\n")
         if self.bloc_cible_idx is not None:
-            bloc = self._localiser_bloc_cible()
-            if bloc:
+            b = self._localiser_bloc_cible()
+            if b:
                 if not self.nom_ecrit_disque and self.artiste_nom:
                     self._ecrire_nom_si_besoin()
-                    bloc = self._localiser_bloc_cible()
+                    b = self._localiser_bloc_cible()
                 if not self.profil_ecrit_disque and self.lien_profil:
                     self._ecrire_profil_si_besoin()
-                    bloc = self._localiser_bloc_cible()
-                if bloc and self._inserer_dans_fichier_a_position(bloc["pos_fin_contenu"], bloc_txt):
+                    b = self._localiser_bloc_cible()
+                if b and self._inserer_dans_fichier_a_position(b["pos_fin_contenu"], bloc_txt):
                     self.nb_artistes_fichier = compter_artistes_avec_videos(self.fichier_sortie)
                     return
-            self.bloc_cible_idx = None
-            self.bloc_ouvert_disque = self.nom_ecrit_disque = self.profil_ecrit_disque = False
+            self.bloc_cible_idx, self.bloc_ouvert_disque, self.nom_ecrit_disque, self.profil_ecrit_disque = None, False, False, False
         if not self.bloc_ouvert_disque:
             self._ouvrir_entete_disque_si_pret()
         self._ajouter_au_fichier(ajout_txt)
@@ -1237,49 +1294,31 @@ class AspirateurApp:
     def _flusher_transit_dans_artiste(self):
         if not self.videos_transit or not (self.artiste_nom or self.lien_profil or self.artiste_bd):
             return 0
-        nb_ajoutes = 0
+        nb = 0
         for code, url in self.videos_transit:
-            if not code:
-                continue
-            cle_v = cle_lien_contenu(url)
-            if any(cle_lien_contenu(v[1]) == cle_v for v in (self.videos_existantes_bloc + self.videos)):
+            if not code or any(cle_lien_contenu(v[1]) == cle_lien_contenu(url) for v in (self.videos_existantes_bloc + self.videos)):
                 continue
             self.videos.append((code, url))
             self._ecrire_video_disque(code, url)
-            nb_ajoutes += 1
+            nb += 1
         if self.bloc_cible_idx is None:
-            bloc_cree = self._trouver_bloc_dans_fichier(nom=self.artiste_nom, lien=self.lien_profil, info_bd=self.artiste_bd)
-            if bloc_cree:
-                self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = bloc_cree["idx"], bloc_cree["nom"], bloc_cree["lien"]
+            bc = self._trouver_bloc_dans_fichier(nom=self.artiste_nom, lien=self.lien_profil, info_bd=self.artiste_bd)
+            if bc:
+                self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = bc["idx"], bc["nom"], bc["lien"]
         self.videos_transit = []
         vider_transit(FICHIER_TRANSIT)
-        if nb_ajoutes > 0:
-            print(f"📤 {nb_ajoutes} vidéo(s) transférée(s) depuis {FICHIER_TRANSIT} -> {self.fichier_sortie}")
-        return nb_ajoutes
+        return nb
 
     def _texte_statut_courant(self):
         if not self.aspiration_active:
-            return "⏸️ Aspiration DÉSACTIVÉE — copies, clics et visites ignorés"
+            return "⏸️ Aspiration DÉSACTIVÉE"
         if not self.artiste_nom and not self.lien_profil:
-            if self.videos_transit:
-                codes_t = raccourcir(", ".join((c or "?") for c, _ in self.videos_transit), 35)
-                return f"⏳ {len(self.videos_transit)} vidéo(s) en transit ({codes_t}) — copie nom/lien !"
-            return "Clique une vidéo OU copie nom/lien -> vidéos"
-        nb_exist, nb_nouv = len(self.videos_existantes_bloc), len(self.videos)
-        total_v = nb_exist + nb_nouv
-        if total_v > 0:
-            cible = f"/{NB_VIDEOS_PAR_DEFAUT}" if NB_VIDEOS_PAR_DEFAUT > 0 else ""
+            return f"⏳ {len(self.videos_transit)} vidéo(s) en transit" if self.videos_transit else "Clique une vidéo OU copie nom/lien -> vidéos"
+        ne, nn = len(self.videos_existantes_bloc), len(self.videos)
+        if ne + nn > 0:
             codes_txt = raccourcir(", ".join(c or "?" for c, _ in (self.videos_existantes_bloc + self.videos)), 42)
-            if nb_exist > 0 and nb_nouv == 0:
-                return f"💾 {nb_exist}{cible} déjà dans ce bloc ({codes_txt}) — clique/copie pour compléter"
-            if nb_exist > 0:
-                return f"💾 {total_v}{cible} vidéo(s) ({nb_exist} déjà + {nb_nouv} ajoutée(s) : {codes_txt})"
-            return f"💾 {nb_nouv}{cible} vidéo(s) ajoutée(s) ({codes_txt})"
-        if not self.artiste_nom:
-            return f"⚠️ Nom manquant | 🔗 {raccourcir(self.lien_profil, 38)}"
-        if self.lien_profil:
-            return f"🔗 {raccourcir(self.lien_profil, 50)}"
-        return "✅ Prêt — clique/copie les vidéos" if self.artiste_bd else "⚠️ Lien manquant"
+            return f"💾 {ne + nn} vidéo(s) ({codes_txt})"
+        return f"🔗 {raccourcir(self.lien_profil, 50)}" if self.lien_profil else ("✅ Prêt — vidéos" if self.artiste_bd else "⚠️ Lien manquant")
 
     def recharger_references(self, silent=False):
         self.banque_codes = charger_codes_danse2(FICHIER_CODES_PHRASES)
@@ -1289,60 +1328,47 @@ class AspirateurApp:
             self.videos_transit = charger_transit(FICHIER_TRANSIT)
             if self.artiste_nom or self.lien_profil:
                 self.artiste_bd = (self._trouver_artiste_par_nom(self.artiste_nom) if self.artiste_nom else None) or (self._trouver_artiste_par_profil(self.lien_profil) if self.lien_profil else None)
-                bloc = self._localiser_bloc_cible() or self._trouver_bloc_dans_fichier(nom=self.artiste_nom, lien=self.lien_profil, info_bd=self.artiste_bd)
-                if bloc:
-                    self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = bloc["idx"], bloc["nom"], bloc["lien"]
-                    self.bloc_ouvert_disque = True
-                    self.nom_ecrit_disque, self.profil_ecrit_disque = bool(bloc["nom"]), bool(bloc["lien"])
-                    cles_disque = {cle_lien_contenu(v[1]) for v in bloc["videos"]}
-                    self.videos = [v for v in self.videos if cle_lien_contenu(v[1]) in cles_disque]
-                    cles_exclure = {cle_lien_contenu(v[1]) for v in self.videos}
-                    if self.video_active_url and not self.video_active_code:
-                        cles_exclure.add(cle_lien_contenu(self.video_active_url))
-                    self.videos_existantes_bloc = [v for v in bloc["videos"] if cle_lien_contenu(v[1]) not in cles_exclure]
+                b = self._localiser_bloc_cible() or self._trouver_bloc_dans_fichier(nom=self.artiste_nom, lien=self.lien_profil, info_bd=self.artiste_bd)
+                if b:
+                    self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = b["idx"], b["nom"], b["lien"]
+                    self.bloc_ouvert_disque, self.nom_ecrit_disque, self.profil_ecrit_disque = True, bool(b["nom"]), bool(b["lien"])
+                    cd = {cle_lien_contenu(v[1]) for v in b["videos"]}
+                    self.videos = [v for v in self.videos if cle_lien_contenu(v[1]) in cd]
+                    ce = {cle_lien_contenu(v[1]) for v in self.videos} | ({cle_lien_contenu(self.video_active_url)} if self.video_active_url and not self.video_active_code else set())
+                    self.videos_existantes_bloc = [v for v in b["videos"] if cle_lien_contenu(v[1]) not in ce]
             self.dernier_clip = ""
-            print(f"🔄 Rechargé : {len(self.banque_codes)} code(s), {len(self.liste_artistes_bd)} artiste(s), {self.nb_artistes_fichier} dans '{self.fichier_sortie}'.")
             if not self.en_saisie:
                 self._afficher_vue_attente("🔄 BD, danse2.txt et fichier rechargés !")
 
     def _basculer_aspiration(self):
         self.aspiration_active = not self.aspiration_active
-        self.dernier_seq = _user32.GetClipboardSequenceNumber()
-        self._essais_vide = 0
-        clip_now = lire_presse_papier(self.root)
-        if clip_now is not None:
-            self.dernier_clip, self.dernier_clip_ts = clip_now, time.monotonic()
-        msg = "🟢 Aspiration ACTIVÉE — prêt !" if self.aspiration_active else "🔴 Aspiration DÉSACTIVÉE — Ctrl+C, clics et visites ignorés"
-        print(msg)
-        self._afficher_vue_attente(msg)
+        self.dernier_seq, self._essais_vide = _user32.GetClipboardSequenceNumber(), 0
+        cn = lire_presse_papier(self.root)
+        if cn is not None:
+            self.dernier_clip, self.dernier_clip_ts = cn, time.monotonic()
+        self._afficher_vue_attente("🟢 Aspiration ACTIVÉE !" if self.aspiration_active else "🔴 Aspiration DÉSACTIVÉE")
 
     def _trouver_artiste_par_nom(self, nom):
-        cle = normaliser_texte(nom)
-        cle_sa = enlever_accents(nom).lower().strip()
-        slug, slug_sa = re.sub(r"\s+", "-", cle), re.sub(r"\s+", "-", cle_sa)
-        cands = (
-            self.index_nom.get(cle) or self.index_nom.get(cle_sa)
-            or self.index_nom.get(slug) or self.index_nom.get(slug_sa)
-            or self.index_ecriture.get(cle) or self.index_ecriture.get(cle_sa)
-        )
+        k, ksa = normaliser_texte(nom), enlever_accents(nom).lower().strip()
+        cands = self.index_nom.get(k) or self.index_nom.get(ksa) or self.index_nom.get(re.sub(r"\s+", "-", k)) or self.index_nom.get(re.sub(r"\s+", "-", ksa)) or self.index_ecriture.get(k) or self.index_ecriture.get(ksa)
         return cands[0] if cands else None
 
     def _chercher_artistes_live(self, texte, inclure_page=False):
-        cle, cle_sa = normaliser_texte(texte), enlever_accents(texte).lower().strip()
+        cle, csa = normaliser_texte(texte), enlever_accents(texte).lower().strip()
         if not cle:
             return [], []
-        exacts, proches, vus_exacts, vus_proches = [], [], set(), set()
-        for info, cles_art in self.liste_artistes_bd:
-            art_id, page_c = info[0], normaliser_texte(info[2])
-            if any(c == cle or (cle_sa and c == cle_sa) for c in cles_art):
-                if art_id not in vus_exacts:
-                    vus_exacts.add(art_id)
+        exacts, proches, ve, vp = [], [], set(), set()
+        for info, cles in self.liste_artistes_bd:
+            aid, pg = info[0], normaliser_texte(info[2])
+            if any(c == cle or (csa and c == csa) for c in cles):
+                if aid not in ve:
+                    ve.add(aid)
                     exacts.append(info)
-            elif any(cle in c or (cle_sa and cle_sa in c) for c in cles_art) or (inclure_page and cle in page_c):
-                if art_id not in vus_proches and art_id not in vus_exacts:
-                    vus_proches.add(art_id)
+            elif any(cle in c or (csa and csa in c) for c in cles) or (inclure_page and cle in pg):
+                if aid not in vp and aid not in ve:
+                    vp.add(aid)
                     proches.append(info)
-        proches.sort(key=lambda x: (not (x[1].lower().startswith(cle) or (cle_sa and enlever_accents(x[1]).lower().startswith(cle_sa))), x[1].lower()))
+        proches.sort(key=lambda x: (not (x[1].lower().startswith(cle) or (csa and enlever_accents(x[1]).lower().startswith(csa))), x[1].lower()))
         return exacts, proches
 
     def _trouver_artiste_par_profil(self, url):
@@ -1352,14 +1378,12 @@ class AspirateurApp:
 
     def _finaliser_bloc(self):
         if self.videos:
-            nom_a_ecrire = self.artiste_nom or (self.artiste_bd[1] if self.artiste_bd else "")
-            for _, lien in self.videos:
-                self.liens_session[cle_lien_contenu(lien)] = nom_a_ecrire
+            nm = self.artiste_nom or (self.artiste_bd[1] if self.artiste_bd else "")
+            for _, ln in self.videos:
+                self.liens_session[cle_lien_contenu(ln)] = nm
             self.nb_blocs_ecrits += 1
-            print(f"🎉 Artiste #{self.nb_blocs_ecrits} clôturé : '{nom_a_ecrire}' ({len(self.videos_existantes_bloc) + len(self.videos)}v)\n")
         self.artiste_nom, self.artiste_bd, self.nom_auto_bd, self.lien_profil = None, None, False, ""
-        self.videos, self.videos_existantes_bloc = [], []
-        self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = None, "", ""
+        self.videos, self.videos_existantes_bloc, self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = [], [], None, "", ""
         self.bloc_ouvert_disque = self.nom_ecrit_disque = self.profil_ecrit_disque = False
         self.var_pv.set(0)
         self.var_pp.set(0)
@@ -1370,117 +1394,88 @@ class AspirateurApp:
         if self.videos or self.bloc_ouvert_disque:
             self._finaliser_bloc()
         self.dernier_clip = ""
-        nom_cible = info_bd[1] if info_bd else nom_libre
-        lien_cible = (nettoyer_lien_profil(info_bd[4]) if info_bd and info_bd[4] else "") or lien_libre
-        bloc_existant = self._trouver_bloc_dans_fichier(nom=nom_cible, lien=lien_cible, info_bd=info_bd)
-        if bloc_existant:
-            self._attacher_bloc_fichier(bloc_existant, info_bd=info_bd)
-            nb_t = self._flusher_transit_dans_artiste()
-            total_v = len(self.videos_existantes_bloc) + len(self.videos)
-            msg_ui = f"📤 {nb_t} vidéo(s) transférée(s) -> '{raccourcir(self.artiste_nom, 22)}' ({total_v}v)" if nb_t > 0 else f"ℹ️ '{raccourcir(self.artiste_nom, 24)}' ({total_v}v dans ce bloc) — bloc repris !"
+        nc = info_bd[1] if info_bd else nom_libre
+        lc = (nettoyer_lien_profil(info_bd[4]) if info_bd and info_bd[4] else "") or lien_libre
+        b = self._trouver_bloc_dans_fichier(nom=nc, lien=lc, info_bd=info_bd)
+        if b:
+            self._attacher_bloc_fichier(b, info_bd=info_bd)
+            nt = self._flusher_transit_dans_artiste()
             self.var_recherche_artiste.set("")
-            self._afficher_vue_attente(msg_ui, coul_extra="#ffffff" if nb_t == 0 else None)
+            self._afficher_vue_attente(f"📤 {nt} vidéo(s) transférée(s) -> '{raccourcir(self.artiste_nom, 22)}'" if nt else f"ℹ️ '{raccourcir(self.artiste_nom, 24)}' ({len(self.videos_existantes_bloc)}v) — bloc repris !", coul_extra="#ffffff" if not nt else None)
             return
-        self.artiste_bd = info_bd
-        self.artiste_nom = info_bd[1] if info_bd else nom_libre
-        self.lien_profil = lien_cible
-        self.nom_auto_bd = False
-        self.videos, self.videos_existantes_bloc = [], []
-        self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = None, "", ""
+        self.artiste_bd, self.artiste_nom, self.lien_profil, self.nom_auto_bd = info_bd, nc, lc, False
+        self.videos, self.videos_existantes_bloc, self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = [], [], None, "", ""
         self.bloc_ouvert_disque = self.nom_ecrit_disque = self.profil_ecrit_disque = False
         self.var_pv.set(0)
         self.var_pp.set(0)
         self.var_recherche_artiste.set("")
-        msg_ui = f"🎯 Prêt pour '{raccourcir(self.artiste_nom, 28)}' — clique/copie ses vidéos !"
-        if self.videos_transit:
-            nb_t = self._flusher_transit_dans_artiste()
-            if nb_t > 0:
-                msg_ui = f"📤 {nb_t} vidéo(s) attribuée(s) à '{raccourcir(self.artiste_nom, 24)}' !"
-        self._afficher_vue_attente(msg_ui)
+        nt = self._flusher_transit_dans_artiste() if self.videos_transit else 0
+        self._afficher_vue_attente(f"📤 {nt} vidéo(s) attribuée(s) !" if nt else f"🎯 Prêt pour '{raccourcir(nc, 28)}' !")
 
     def _cliquer_temps(self):
-        maintenant = time.monotonic()
-        duree_txt = formater_duree(maintenant - self.dernier_temps_termine)
-        self.dernier_temps_termine, self.dernier_clip = maintenant, ""
-        self.dernier_seq = _user32.GetClipboardSequenceNumber()
-        print(f"⏱️ Temps écoulé : {duree_txt}\n")
-        self._afficher_vue_attente(f"⏱️ Temps fait : {duree_txt}")
+        m = time.monotonic()
+        d = formater_duree(m - self.dernier_temps_termine)
+        self.dernier_temps_termine, self.dernier_clip, self.dernier_seq = m, "", _user32.GetClipboardSequenceNumber()
+        self._afficher_vue_attente(f"⏱️ Temps fait : {d}")
 
     def _terminer_artiste_manuel(self):
         self._flush_autosave_si_pret()
         self._nettoyer_video_active_sans_code()
-        nom_avant = self.artiste_nom or (self.artiste_bd[1] if self.artiste_bd else "")
-        avait = bool(self.artiste_nom or self.artiste_bd or self.lien_profil or self.videos or self.bloc_ouvert_disque)
+        na = self.artiste_nom or (self.artiste_bd[1] if self.artiste_bd else "")
+        avait = bool(na or self.lien_profil or self.videos or self.bloc_ouvert_disque)
         self._finaliser_bloc()
-        self.dernier_clip = ""
-        self.dernier_seq = _user32.GetClipboardSequenceNumber()
-        self._afficher_vue_attente(f"✅ '{raccourcir(nom_avant, 24) if nom_avant else 'artiste'}' terminé — prêt pour le suivant !" if avait else "ℹ️ Aucun artiste en cours")
+        self.dernier_clip, self.dernier_seq = "", _user32.GetClipboardSequenceNumber()
+        self._afficher_vue_attente(f"✅ '{raccourcir(na, 24)}' terminé !" if avait else "ℹ️ Aucun artiste en cours")
 
     def _reset_memoire(self):
         self._nettoyer_video_active_sans_code()
         if not self.artiste_nom and not self.lien_profil and self.videos_transit:
             self.videos_transit = []
             vider_transit(FICHIER_TRANSIT)
-            self.dernier_clip = ""
-            self.dernier_seq = _user32.GetClipboardSequenceNumber()
-            self._afficher_vue_attente(f"🗑️ {FICHIER_TRANSIT} vidé (fichier principal intact)")
+            self.dernier_clip, self.dernier_seq = "", _user32.GetClipboardSequenceNumber()
+            self._afficher_vue_attente(f"🗑️ {FICHIER_TRANSIT} vidé")
             return
-        self.artiste_nom, self.artiste_bd, self.nom_auto_bd, self.lien_profil = None, None, False, ""
-        self.videos, self.videos_existantes_bloc = [], []
-        self.bloc_cible_idx, self.bloc_cible_nom, self.bloc_cible_lien = None, "", ""
-        self.bloc_ouvert_disque = self.nom_ecrit_disque = self.profil_ecrit_disque = False
-        self.var_pv.set(0)
-        self.var_pp.set(0)
-        self.dernier_clip = ""
-        self.dernier_seq = _user32.GetClipboardSequenceNumber()
+        self._reset_etat_actif_memoire()
+        self.dernier_clip, self.dernier_seq = "", _user32.GetClipboardSequenceNumber()
         self._afficher_vue_attente("🔄 Prêt pour un nouvel artiste (fichier intact)")
 
     def _annuler_derniere_video(self):
         if self.video_active_url and not self.video_active_code:
             self._nettoyer_video_active_sans_code()
-            self.dernier_clip = ""
-            self.dernier_seq = _user32.GetClipboardSequenceNumber()
+            self.dernier_clip, self.dernier_seq = "", _user32.GetClipboardSequenceNumber()
             self._afficher_vue_attente("🧹 Lien sans code retiré")
             self._afficher_toast("🧹 Lien sans code supprimé", bg="#52525b")
             return
         if self.videos:
-            code, url_ret = self.videos.pop()
-            if cle_lien_contenu(url_ret) == cle_lien_contenu(self.video_active_url):
+            c, u = self.videos.pop()
+            if cle_lien_contenu(u) == cle_lien_contenu(self.video_active_url):
                 self.video_active_url = self.video_active_code = self.video_active_tab_id = ""
                 self.video_active_ts = 0.0
-            self.dernier_clip = ""
-            self.dernier_seq = _user32.GetClipboardSequenceNumber()
-            self._afficher_vue_attente(f"↩️ Retirée en mémoire ({code}) — fichier intact")
+            self.dernier_clip, self.dernier_seq = "", _user32.GetClipboardSequenceNumber()
+            self._afficher_vue_attente(f"↩️ Retirée en mémoire ({c})")
         elif self.videos_transit:
-            code, url_ret = self.videos_transit.pop()
-            if cle_lien_contenu(url_ret) == cle_lien_contenu(self.video_active_url):
+            c, u = self.videos_transit.pop()
+            if cle_lien_contenu(u) == cle_lien_contenu(self.video_active_url):
                 self.video_active_url = self.video_active_code = self.video_active_tab_id = ""
                 self.video_active_ts = 0.0
             sauver_transit(self.videos_transit, FICHIER_TRANSIT)
-            self.dernier_clip = ""
-            self.dernier_seq = _user32.GetClipboardSequenceNumber()
-            self._afficher_vue_attente(f"↩️ Retirée du transit ({code})")
-        else:
-            self._afficher_vue_attente()
+            self.dernier_clip, self.dernier_seq = "", _user32.GetClipboardSequenceNumber()
+            self._afficher_vue_attente(f"↩️ Retirée du transit ({c})")
 
     def _definir_artiste_nom(self, nom_copie):
-        nom_copie = next((l.strip() for l in nom_copie.splitlines() if l.strip()), "")
-        if not nom_copie:
+        nc = next((l.strip() for l in nom_copie.splitlines() if l.strip()), "")
+        if not nc:
             return
-        art_par_nom = self._trouver_artiste_par_nom(nom_copie)
+        art = self._trouver_artiste_par_nom(nc)
         if self.bloc_cible_idx is not None:
-            meme_nom = self.artiste_nom and (
-                normaliser_texte(self.artiste_nom) == normaliser_texte(nom_copie)
-                or enlever_accents(self.artiste_nom).lower().strip() == enlever_accents(nom_copie).lower().strip()
-            )
-            meme_bd = art_par_nom and self.artiste_bd and (art_par_nom[0] == self.artiste_bd[0])
-            if meme_nom or meme_bd:
+            mn = self.artiste_nom and (normaliser_texte(self.artiste_nom) == normaliser_texte(nc) or enlever_accents(self.artiste_nom).lower().strip() == enlever_accents(nc).lower().strip())
+            mb = art and self.artiste_bd and art[0] == self.artiste_bd[0]
+            if mn or mb:
                 self._afficher_vue_attente("👤 Même artiste déjà sélectionné")
                 return
-            if not self.nom_ecrit_disque and (not art_par_nom or not self.artiste_bd or art_par_nom[0] == self.artiste_bd[0]):
-                self.artiste_nom = nom_copie
-                if not self.artiste_bd:
-                    self.artiste_bd = art_par_nom
+            if not self.nom_ecrit_disque and (not art or not self.artiste_bd or art[0] == self.artiste_bd[0]):
+                self.artiste_nom = nc
+                self.artiste_bd = self.artiste_bd or art
                 self._ecrire_nom_si_besoin()
                 self._afficher_vue_attente()
                 return
@@ -1488,45 +1483,28 @@ class AspirateurApp:
         self._nettoyer_video_active_sans_code()
         if self.videos or (self.bloc_ouvert_disque and self.nom_ecrit_disque):
             self._finaliser_bloc()
-        elif self.lien_profil and self.nom_auto_bd and self.artiste_bd:
-            if (art_par_nom and art_par_nom[0] != self.artiste_bd[0]) or not art_par_nom:
-                self._finaliser_bloc()
-        bloc_existant = self._trouver_bloc_dans_fichier(nom=nom_copie, info_bd=art_par_nom)
-        if bloc_existant:
-            self._attacher_bloc_fichier(bloc_existant, info_bd=art_par_nom)
-            nb_t = self._flusher_transit_dans_artiste()
-            total_v = len(self.videos_existantes_bloc) + len(self.videos)
-            msg = f"📤 {nb_t} vidéo(s) transférée(s) -> '{raccourcir(self.artiste_nom, 22)}' ({total_v}v)" if nb_t > 0 else f"ℹ️ Bloc existant repris ({total_v}v) — clique/copie les vidéos"
-            self._afficher_vue_attente(msg, coul_extra="#ffffff" if nb_t == 0 else None)
+        elif self.lien_profil and self.nom_auto_bd and self.artiste_bd and ((art and art[0] != self.artiste_bd[0]) or not art):
+            self._finaliser_bloc()
+        b = self._trouver_bloc_dans_fichier(nom=nc, info_bd=art)
+        if b:
+            self._attacher_bloc_fichier(b, info_bd=art)
+            nt = self._flusher_transit_dans_artiste()
+            self._afficher_vue_attente(f"📤 {nt} vidéo(s) transférée(s)" if nt else f"ℹ️ Bloc repris ({len(self.videos_existantes_bloc)}v)", coul_extra="#ffffff" if not nt else None)
             return
-        self.artiste_nom, self.nom_auto_bd = nom_copie, False
-        self.artiste_bd = art_par_nom or (self._trouver_artiste_par_profil(self.lien_profil) if self.lien_profil else None)
+        self.artiste_nom, self.nom_auto_bd, self.artiste_bd = nc, False, art or (self._trouver_artiste_par_profil(self.lien_profil) if self.lien_profil else None)
         self._ecrire_nom_si_besoin()
-        if self.videos_transit:
-            nb_t = self._flusher_transit_dans_artiste()
-            if nb_t > 0:
-                self._afficher_vue_attente(f"📤 {nb_t} vidéo(s) attribuée(s) à '{raccourcir(nom_copie, 22)}' !")
-                return
-        self._afficher_vue_attente()
-
-    def _note_flag(self):
-        if self.bloc_ouvert_disque:
-            print("ℹ️ Mode ajout pur : coche pv/pp avant la 1ère vidéo / le nom.")
+        nt = self._flusher_transit_dans_artiste() if self.videos_transit else 0
+        self._afficher_vue_attente(f"📤 {nt} vidéo(s) attribuée(s) !" if nt else None)
 
     def _ignorer_video_active(self):
         self._annuler_autosave()
-        supprime = False
-        if not self.video_active_code:
-            supprime = self._nettoyer_video_active_sans_code()
-            msg = "⏭️ Vidéo ignorée (lien supprimé)"
-        else:
+        sup = self._nettoyer_video_active_sans_code() if not self.video_active_code else False
+        if not sup:
             self.video_active_url = self.video_active_code = self.video_active_tab_id = ""
             self.video_active_conflit, self.video_active_dans_transit, self.video_active_ts = None, False, 0.0
-            msg = None
-        self.dernier_clip = ""
-        self.dernier_seq = _user32.GetClipboardSequenceNumber()
-        self._afficher_vue_attente(msg)
-        if supprime:
+        self.dernier_clip, self.dernier_seq = "", _user32.GetClipboardSequenceNumber()
+        self._afficher_vue_attente("⏭️ Vidéo ignorée (lien supprimé)" if sup else None)
+        if sup:
             self._afficher_toast("🧹 Lien sans code supprimé", bg="#52525b")
         self._restaurer_fenetre_precedente()
 
@@ -1534,89 +1512,61 @@ class AspirateurApp:
         self._annuler_autosave()
         self._vider_fenetre()
         self.root.title("Aspirateur Blue Music" if self.aspiration_active else "⏸️ DÉSACTIVÉ — Aspirateur Blue Music")
-        self.root.unbind("<Return>")
-        self.root.unbind("<Control-Return>")
-        self.root.unbind("<Escape>")
+        for seq in ("<Return>", "<Control-Return>", "<Escape>"):
+            self.root.unbind(seq)
         self.root.protocol("WM_DELETE_WINDOW", self._quitter)
 
-        frame_top = tk.Frame(self.root, bg="#18181b")
-        frame_top.pack(fill="x", padx=12, pady=(8, 4))
-        tk.Label(frame_top, text=self._texte_entete_fichier(), bg="#18181b", fg="#93c5fd", font=("Segoe UI", 9, "bold"), anchor="w").pack(side="left", fill="x", expand=True)
-        tk.Button(frame_top, text="🔄 BD", command=lambda: self.recharger_references(silent=False), bg="#2563eb", fg="white", relief="flat", padx=6, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right")
-        tk.Button(frame_top, text="📂 Changer", command=lambda: self._ouvrir_selecteur_fichier(self._afficher_vue_attente), bg="#3f3f46", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right", padx=(0, 4))
-        tk.Button(frame_top, text="➕ Existant", command=lambda: self._ouvrir_selecteur_artiste_existant(self._afficher_vue_attente), bg="#0f766e", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right", padx=(0, 4))
+        ft = tk.Frame(self.root, bg="#18181b")
+        ft.pack(fill="x", padx=12, pady=(8, 4))
+        tk.Label(ft, text=self._texte_entete_fichier(), bg="#18181b", fg="#93c5fd", font=("Segoe UI", 9, "bold"), anchor="w").pack(side="left", fill="x", expand=True)
+        tk.Button(ft, text="🔄 BD", command=lambda: self.recharger_references(False), bg="#2563eb", fg="white", relief="flat", padx=6, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right")
+        tk.Button(ft, text="📂 Changer", command=lambda: self._ouvrir_selecteur_fichier(self._afficher_vue_attente), bg="#3f3f46", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right", padx=(0, 4))
+        tk.Button(ft, text="➕ Existant", command=lambda: self._ouvrir_selecteur_artiste_existant(self._afficher_vue_attente), bg="#0f766e", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right", padx=(0, 4))
 
-        frame_art_row = tk.Frame(self.root, bg="#18181b")
-        frame_art_row.pack(fill="x", padx=12, pady=2)
-        if (self.artiste_nom or self.lien_profil) and not self.artiste_bd and self.lien_profil:
-            nom_aff_s = raccourcir(self.artiste_nom, 18) if self.artiste_nom else "⚠️ Nom manquant"
-            tag_fic = f" | Fic:{len(self.videos_existantes_bloc) + len(self.videos)}v" if self.bloc_cible_idx is not None else ""
-            fc = tk.Frame(frame_art_row, bg="#27272a", padx=8, pady=6)
-            fc.pack(side="left", fill="x", expand=True)
-            tk.Label(fc, text=f"👤 {nom_aff_s} ", bg="#27272a", fg="#ffffff", font=("Segoe UI", 9, "bold")).pack(side="left")
-            tk.Label(fc, text="[NOUVEAU | ", bg="#27272a", fg="#fde047", font=("Segoe UI", 9, "bold")).pack(side="left")
-            tk.Label(fc, text="✅ ", bg="#27272a", fg="white", font=("Segoe UI", 9)).pack(side="left")
-            tk.Label(fc, text="Profil OK", bg="#27272a", fg="#00ff7f", font=("Segoe UI", 9, "bold")).pack(side="left")
-            tk.Label(fc, text=f"{tag_fic}]", bg="#27272a", fg="#fde047", font=("Segoe UI", 9, "bold")).pack(side="left")
+        fa = tk.Frame(self.root, bg="#18181b")
+        fa.pack(fill="x", padx=12, pady=2)
+        if not self.artiste_nom and not self.lien_profil:
+            ta, ca = (f"⏳ Transit : {len(self.videos_transit)} vidéo(s)", "#fde047") if self.videos_transit else (f"👤 En attente... (finis : {self.nb_blocs_ecrits})", "#f4f4f5")
         else:
-            if not self.artiste_nom and not self.lien_profil:
-                txt_art = f"⏳ Transit ({FICHIER_TRANSIT}) : {len(self.videos_transit)} vidéo(s) en attente" if self.videos_transit else f"👤 En attente... (artistes finis : {self.nb_blocs_ecrits})"
-                coul_art = "#fde047" if self.videos_transit else "#f4f4f5"
-            else:
-                nom_aff = raccourcir(self.artiste_nom, 22) if self.artiste_nom else "⚠️ Nom manquant"
-                info_bd, coul_art = (f"BD: {self.artiste_bd[2]}, {self.artiste_bd[3]}v", "#86efac") if self.artiste_bd else ("NOUVEAU | Lien manquant", "#fca5a5")
-                tag_fic = f" | Fic:{len(self.videos_existantes_bloc) + len(self.videos)}v" if self.bloc_cible_idx is not None else ""
-                txt_art = f"👤 {nom_aff} [{info_bd}{tag_fic}]"
-            tk.Label(frame_art_row, text=txt_art, bg="#27272a", fg=coul_art, font=("Segoe UI", 10, "bold"), anchor="w", padx=8, pady=6, wraplength=LARGEUR_POPUP - 125, justify="left").pack(side="left", fill="x", expand=True)
-        tk.Button(frame_art_row, text="🗑️ Reset", command=self._reset_memoire, bg="#991b1b", fg="white", relief="flat", padx=7, pady=6, font=("Segoe UI", 8, "bold")).pack(side="right", padx=(6, 0))
+            na = raccourcir(self.artiste_nom, 22) if self.artiste_nom else "⚠️ Nom manquant"
+            ib, ca = (f"BD: {self.artiste_bd[2]}, {self.artiste_bd[3]}v", "#86efac") if self.artiste_bd else ("NOUVEAU | Profil OK" if self.lien_profil else "NOUVEAU | Lien manquant", "#00ff7f" if self.lien_profil else "#fca5a5")
+            tf = f" | Fic:{len(self.videos_existantes_bloc) + len(self.videos)}v" if self.bloc_cible_idx is not None else ""
+            ta = f"👤 {na} [{ib}{tf}]"
+        tk.Label(fa, text=ta, bg="#27272a", fg=ca, font=("Segoe UI", 10, "bold"), anchor="w", padx=8, pady=6, wraplength=LARGEUR_POPUP - 125, justify="left").pack(side="left", fill="x", expand=True)
+        tk.Button(fa, text="🗑️ Reset", command=self._reset_memoire, bg="#991b1b", fg="white", relief="flat", padx=7, pady=6, font=("Segoe UI", 8, "bold")).pack(side="right", padx=(6, 0))
 
         if not self.aspiration_active:
-            tk.Label(self.root, text="⏸️ MODE DÉSACTIVÉ — Le presse-papier et les clics ne sont pas aspirés", bg="#7f1d1d", fg="#fecaca", font=("Segoe UI", 9, "bold"), anchor="w", padx=8, pady=4).pack(fill="x", padx=12, pady=(2, 2))
+            tk.Label(self.root, text="⏸️ MODE DÉSACTIVÉ — Copies, clics et visites ignorés", bg="#7f1d1d", fg="#fecaca", font=("Segoe UI", 9, "bold"), anchor="w", padx=8, pady=4).pack(fill="x", padx=12, pady=2)
 
-        txt_st = msg_extra or self._texte_statut_courant()
-        fg_st = coul_extra or "#d4d4d8"
+        txt_st, fg_st = msg_extra or self._texte_statut_courant(), coul_extra or "#d4d4d8"
         bg_st = "#0c4a6e" if fg_st == "#ffffff" else "#18181b"
         lbl_statut = tk.Label(self.root, text=raccourcir(txt_st, 95), bg=bg_st, fg=fg_st, font=("Segoe UI", 9, "bold" if coul_extra else "normal"), anchor="w", padx=8 if bg_st != "#18181b" else 0, pady=4 if bg_st != "#18181b" else 0, wraplength=LARGEUR_POPUP - 30, justify="left")
         lbl_statut.pack(fill="x", padx=12, pady=(2, 4))
 
-        entry_code_widget = None
+        entry_code = None
         if self.video_active_url:
-            frame_vid = tk.Frame(self.root, bg="#1e293b", padx=8, pady=6)
-            frame_vid.pack(fill="x", padx=12, pady=(2, 6))
-            if self.video_active_code:
-                titre_v, coul_v = f"✅ Vidéo {self.video_active_num} — Code sauvé : '{self.video_active_code}' (modifie pour remplacer)", "#86efac"
-            elif self.video_active_dans_transit:
-                titre_v, coul_v = f"💾 Lien sauvé dans {FICHIER_TRANSIT} — tape le code :", "#fde047"
-            else:
-                titre_v, coul_v = f"💾 Vidéo {self.video_active_num} (lien sauvé) — tape le code :", "#fde047"
-            lbl_titre_v = tk.Label(frame_vid, text=titre_v, bg="#1e293b", fg=coul_v, font=("Segoe UI", 9, "bold"), anchor="w", wraplength=LARGEUR_POPUP - 44, justify="left")
-            lbl_titre_v.pack(fill="x")
+            fv = tk.Frame(self.root, bg="#1e293b", padx=8, pady=6)
+            fv.pack(fill="x", padx=12, pady=(2, 6))
+            tv, cv = (f"✅ Vidéo {self.video_active_num} — Code sauvé : '{self.video_active_code}'", "#86efac") if self.video_active_code else (f"💾 {'Transit' if self.video_active_dans_transit else f'Vidéo {self.video_active_num}'} — tape le code :", "#fde047")
+            lbl_tv = tk.Label(fv, text=tv, bg="#1e293b", fg=cv, font=("Segoe UI", 9, "bold"), anchor="w", wraplength=LARGEUR_POPUP - 44, justify="left")
+            lbl_tv.pack(fill="x")
             if self.video_active_conflit:
-                tk.Label(frame_vid, text=self.video_active_conflit, bg="#7f1d1d", fg="#fecaca", font=("Segoe UI", 8, "bold"), anchor="w", padx=6, pady=3, wraplength=LARGEUR_POPUP - 44, justify="left").pack(fill="x", pady=(3, 0))
-            tk.Label(frame_vid, text=raccourcir(self.video_active_url, 62), bg="#1e293b", fg="#cbd5e1", font=("Segoe UI", 8), anchor="w").pack(fill="x", pady=(2, 3))
+                tk.Label(fv, text=self.video_active_conflit, bg="#7f1d1d", fg="#fecaca", font=("Segoe UI", 8, "bold"), anchor="w", padx=6, pady=3, wraplength=LARGEUR_POPUP - 44, justify="left").pack(fill="x", pady=(3, 0))
+            tk.Label(fv, text=raccourcir(self.video_active_url, 62), bg="#1e293b", fg="#cbd5e1", font=("Segoe UI", 8), anchor="w").pack(fill="x", pady=(2, 3))
 
-            manque_nom_v = self.video_active_dans_transit and not (self.artiste_nom or self.artiste_bd or self.lien_profil)
-            entry_nom_v = None
-            if manque_nom_v:
-                tk.Label(frame_vid, text="👤 Nom artiste (optionnel) :", bg="#1e293b", fg="#cbd5e1", font=("Segoe UI", 8), anchor="w").pack(fill="x")
-                entry_nom_v = tk.Entry(frame_vid, textvariable=self.var_nom_video_actif, font=("Segoe UI", 9, "bold"), bg="#27272a", fg="white", insertbackground="white", relief="flat")
-                entry_nom_v.pack(fill="x", pady=(0, 4), ipady=2)
-
-            for mode, cb_name in self.var_code_actif.trace_info():
+            for mode, cbn in self.var_code_actif.trace_info():
                 if "write" in mode:
-                    self.var_code_actif.trace_remove("write", cb_name)
+                    self.var_code_actif.trace_remove("write", cbn)
             self.var_code_actif.set(self.video_active_code)
-
-            entry_code_widget = tk.Entry(frame_vid, textvariable=self.var_code_actif, font=("Segoe UI", 12, "bold"), bg="#0f172a", fg="white", insertbackground="white", relief="flat")
-            entry_code_widget.pack(fill="x", pady=(2, 3), ipady=4)
-
-            lbl_verif = tk.Label(frame_vid, text="Tape ton code (ex: f6, mlj) — sauvegarde auto si bon (ÉCHAP = supprimer si sans code)", bg="#1e293b", fg="#cbd5e1", font=("Segoe UI", 8), anchor="w", wraplength=LARGEUR_POPUP - 44, justify="left")
+            entry_code = tk.Entry(fv, textvariable=self.var_code_actif, font=("Segoe UI", 12, "bold"), bg="#0f172a", fg="white", insertbackground="white", relief="flat")
+            entry_code.pack(fill="x", pady=(2, 3), ipady=4)
+            lbl_verif = tk.Label(fv, text="Tape ton code (sauvegarde auto si bon)", bg="#1e293b", fg="#cbd5e1", font=("Segoe UI", 8), anchor="w")
             lbl_verif.pack(fill="x")
 
-            url_capturee = self.video_active_url
+            url_cap = self.video_active_url
 
-            def appliquer_code(forcer=False, depuis_auto=False, restaurer_focus=False):
-                if not self.video_active_url or self.video_active_url != url_capturee:
+            def appliquer_code(forcer=False, depuis_auto=False, restaurer=False):
+                if not self.video_active_url or self.video_active_url != url_cap:
                     return False
                 brut = self.var_code_actif.get().strip()
                 if not brut:
@@ -1624,506 +1574,388 @@ class AspirateurApp:
                 cle = normaliser_code(brut)
                 if VERIFIER_CODE_DANSE2 == 1 and not forcer and cle not in self.banque_codes:
                     if not depuis_auto and lbl_verif.winfo_exists():
-                        lbl_verif.config(text=f"❌ '{raccourcir(brut, 20)}' introuvable dans {FICHIER_CODES_PHRASES} ! Corrige ou Ctrl+Entrée", fg="#f87171")
+                        lbl_verif.config(text=f"❌ '{raccourcir(brut, 20)}' absent (Ctrl+Entrée pour forcer)", fg="#f87171")
                     return False
-                url_v, ancien_code, etait_transit = self.video_active_url, self.video_active_code, self.video_active_dans_transit
-
-                if not depuis_auto and manque_nom_v:
-                    nom_t = self.var_nom_video_actif.get().strip()
-                    if nom_t:
-                        info_bd = self._trouver_artiste_par_nom(nom_t)
-                        nom_cible = info_bd[1] if info_bd else nom_t
-                        self._ecrire_ou_remplacer_code(url_v, brut, ancien_code=ancien_code, dans_transit=True)
-                        self.video_active_code = brut
-                        self.var_nom_video_actif.set("")
-                        bloc_ex = self._trouver_bloc_dans_fichier(nom=nom_cible, info_bd=info_bd)
-                        if bloc_ex:
-                            self._attacher_bloc_fichier(bloc_ex, info_bd=info_bd)
-                        elif info_bd:
-                            self.artiste_bd, self.artiste_nom, self.nom_auto_bd = info_bd, info_bd[1], False
-                            if not self.lien_profil and info_bd[4]:
-                                self.lien_profil = nettoyer_lien_profil(info_bd[4])
-                        else:
-                            self.artiste_nom, self.artiste_bd, self.nom_auto_bd = nom_t, None, False
-                        self._flusher_transit_dans_artiste()
-                        self.video_active_dans_transit = False
-                        msg_t = f"💾 Code '{brut}' sauvegardé pour {raccourcir(self.artiste_nom, 20)} !"
-                        self._afficher_vue_attente(msg_t, coul_extra="#86efac")
-                        self._afficher_toast(msg_t, bg="#15803d")
-                        if restaurer_focus:
-                            self._restaurer_fenetre_precedente()
-                        return True
-
-                if ancien_code == brut:
+                uv, anc, tr = self.video_active_url, self.video_active_code, self.video_active_dans_transit
+                if anc == brut:
                     if not depuis_auto:
                         self._afficher_toast(f"💾 Code '{brut}' sauvegardé !", bg="#15803d")
-                        if restaurer_focus:
+                        if restaurer:
                             self._restaurer_fenetre_precedente()
                     return True
-
-                ok = self._ecrire_ou_remplacer_code(url_v, brut, ancien_code=ancien_code, dans_transit=etait_transit)
-                if not ok:
-                    self._afficher_toast("⚠️ Impossible d'écrire le code dans le fichier", bg="#b91c1c")
+                if not self._ecrire_ou_remplacer_code(uv, brut, ancien_code=anc, dans_transit=tr):
+                    self._afficher_toast("⚠️ Erreur écriture code", bg="#b91c1c")
                     return False
-
                 self.video_active_code = brut
-                if not etait_transit:
-                    cle_v = cle_lien_contenu(url_v)
-                    for idx_v, (cv, uv) in enumerate(self.videos):
-                        if cle_lien_contenu(uv) == cle_v:
-                            self.videos[idx_v] = (brut, uv)
+                if not tr:
+                    cv_k = cle_lien_contenu(uv)
+                    for i, (_, u) in enumerate(self.videos):
+                        if cle_lien_contenu(u) == cv_k:
+                            self.videos[i] = (brut, u)
                             break
                     else:
-                        self.videos.append((brut, url_v))
-
-                if ancien_code:
-                    msg_toast, bg_toast = f"🔄 Code remplacé : '{ancien_code}' → '{brut}' !", "#1d4ed8"
-                    print(f"   🔄 Code remplacé : '{ancien_code}' -> '{brut}' ({url_v})")
-                else:
-                    msg_toast, bg_toast = f"💾 Code '{brut}' sauvegardé !", "#15803d"
-                    print(f"   💾 Code sauvé : {brut} -> {url_v}")
-
-                total_v = len(self.videos_existantes_bloc) + len(self.videos)
-                if not etait_transit and NB_VIDEOS_PAR_DEFAUT > 0 and total_v >= NB_VIDEOS_PAR_DEFAUT:
+                        self.videos.append((brut, uv))
+                msg_t, bg_t = (f"🔄 Code remplacé : '{anc}' → '{brut}' !", "#1d4ed8") if anc else (f"💾 Code '{brut}' sauvegardé !", "#15803d")
+                print("  ", msg_t)
+                if not tr and NB_VIDEOS_PAR_DEFAUT > 0 and (len(self.videos_existantes_bloc) + len(self.videos)) >= NB_VIDEOS_PAR_DEFAUT:
                     self._finaliser_bloc()
                     self.video_active_url = self.video_active_code = self.video_active_tab_id = ""
                     self.video_active_ts = 0.0
                     self._afficher_vue_attente(f"🎉 Artiste #{self.nb_blocs_ecrits} clôturé !")
-                    self._afficher_toast(msg_toast, bg=bg_toast)
-                    if restaurer_focus:
+                    self._afficher_toast(msg_t, bg=bg_t)
+                    if restaurer:
                         self._restaurer_fenetre_precedente()
                     return True
-
-                if lbl_titre_v.winfo_exists():
-                    lbl_titre_v.config(text=f"✅ Vidéo {self.video_active_num} — Code sauvé : '{brut}' (modifie pour remplacer)", fg="#86efac")
+                if lbl_tv.winfo_exists():
+                    lbl_tv.config(text=f"✅ Vidéo {self.video_active_num} — Code sauvé : '{brut}'", fg="#86efac")
                 if lbl_statut.winfo_exists():
-                    lbl_statut.config(text=raccourcir(msg_toast, 95), fg="#86efac", bg="#18181b")
-                self._afficher_toast(msg_toast, bg=bg_toast)
-                if restaurer_focus:
+                    lbl_statut.config(text=raccourcir(msg_t, 95), fg="#86efac", bg="#18181b")
+                self._afficher_toast(msg_t, bg=bg_t)
+                if restaurer:
                     self._restaurer_fenetre_precedente()
                 return True
 
-            def _exec_autosave():
-                self._autosave_timer = None
-                self._autosave_cb = None
-                appliquer_code(forcer=False, depuis_auto=True, restaurer_focus=False)
+            def _exec():
+                self._autosave_timer = self._autosave_cb = None
+                appliquer_code(False, True, False)
 
-            def verifier_frappe(*_):
+            def verifier(*_):
                 if not lbl_verif.winfo_exists():
                     return
                 self._annuler_autosave()
-                txt_brut = self.var_code_actif.get().strip()
-                txt = normaliser_code(txt_brut)
-                if not txt:
-                    lbl_verif.config(text="Tape ton code (ex: f6, mlj) — sauvegarde auto si bon", fg="#cbd5e1")
-                elif txt in self.banque_codes:
-                    nb_ph = len(self.banque_codes[txt])
-                    if txt_brut == self.video_active_code:
-                        lbl_verif.config(text=f"✅ Code '{txt}' sauvegardé ({nb_ph} phrase(s))", fg="#86efac")
+                tb = self.var_code_actif.get().strip()
+                t = normaliser_code(tb)
+                if not t:
+                    lbl_verif.config(text="Tape ton code (sauvegarde auto si bon)", fg="#cbd5e1")
+                elif t in self.banque_codes:
+                    if tb == self.video_active_code:
+                        lbl_verif.config(text=f"✅ '{t}' sauvegardé ({len(self.banque_codes[t])} phrase(s))", fg="#86efac")
                     else:
-                        lbl_verif.config(text=f"✅ Code '{txt}' trouvé ({nb_ph} phrase(s)) — sauvegarde...", fg="#86efac")
-                        self._autosave_cb = _exec_autosave
-                        self._autosave_timer = self.root.after(350, _exec_autosave)
+                        lbl_verif.config(text=f"✅ '{t}' trouvé — sauvegarde...", fg="#86efac")
+                        self._autosave_cb, self._autosave_timer = _exec, self.root.after(350, _exec)
                 elif VERIFIER_CODE_DANSE2 == 1:
-                    lbl_verif.config(text=f"❌ '{raccourcir(txt, 25)}' absent de {FICHIER_CODES_PHRASES} (Ctrl+Entrée pour forcer)", fg="#fca5a5")
+                    lbl_verif.config(text=f"❌ '{raccourcir(t, 25)}' absent de danse2.txt", fg="#fca5a5")
                 else:
-                    lbl_verif.config(text=f"ℹ️ Code libre : '{raccourcir(txt, 25)}' — sauvegarde...", fg="#93c5fd")
-                    self._autosave_cb = _exec_autosave
-                    self._autosave_timer = self.root.after(450, _exec_autosave)
+                    lbl_verif.config(text=f"ℹ️ Code libre '{raccourcir(t, 25)}' — sauvegarde...", fg="#93c5fd")
+                    self._autosave_cb, self._autosave_timer = _exec, self.root.after(450, _exec)
 
-            self.var_code_actif.trace_add("write", verifier_frappe)
+            self.var_code_actif.trace_add("write", verifier)
             if self.video_active_code:
-                cle_init = normaliser_code(self.video_active_code)
-                if cle_init in self.banque_codes:
-                    lbl_verif.config(text=f"✅ Code '{cle_init}' sauvegardé ({len(self.banque_codes[cle_init])} phrase(s))", fg="#86efac")
+                ci = normaliser_code(self.video_active_code)
+                if ci in self.banque_codes:
+                    lbl_verif.config(text=f"✅ '{ci}' sauvegardé ({len(self.banque_codes[ci])} phrase(s))", fg="#86efac")
 
-            def valider_code_actif(forcer=False):
+            def valider(forcer=False):
                 self._annuler_autosave()
-                appliquer_code(forcer=forcer, depuis_auto=False, restaurer_focus=True)
+                appliquer_code(forcer, False, True)
 
-            frame_vb = tk.Frame(frame_vid, bg="#1e293b")
-            frame_vb.pack(fill="x", pady=(4, 0))
-            tk.Button(frame_vb, text="✅ OK (Entrée)", command=lambda: valider_code_actif(False), bg="#16a34a", fg="white", relief="flat", padx=8, pady=3, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 4))
-            tk.Button(frame_vb, text="👁️ Voir", command=lambda: webbrowser.open(self.video_active_url), bg="#2563eb", fg="white", relief="flat", padx=8, pady=3, font=("Segoe UI", 8)).pack(side="left")
-            tk.Button(frame_vb, text="⏭️ Ignorer (Échap)", command=self._ignorer_video_active, bg="#475569", fg="white", relief="flat", padx=8, pady=3, font=("Segoe UI", 8)).pack(side="right")
+            fvb = tk.Frame(fv, bg="#1e293b")
+            fvb.pack(fill="x", pady=(4, 0))
+            tk.Button(fvb, text="✅ OK (Entrée)", command=lambda: valider(False), bg="#16a34a", fg="white", relief="flat", padx=8, pady=3, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 4))
+            tk.Button(fvb, text="👁️ Voir", command=lambda: webbrowser.open(self.video_active_url), bg="#2563eb", fg="white", relief="flat", padx=8, pady=3, font=("Segoe UI", 8)).pack(side="left")
+            tk.Button(fvb, text="⏭️ Ignorer (Échap)", command=self._ignorer_video_active, bg="#475569", fg="white", relief="flat", padx=8, pady=3, font=("Segoe UI", 8)).pack(side="right")
+            for sk, fk in (("<Return>", False), ("<KP_Enter>", False), ("<Control-Return>", True), ("<Control-KP_Enter>", True)):
+                entry_code.bind(sk, lambda e, f=fk: valider(f))
+            entry_code.bind("<Escape>", lambda e: self._ignorer_video_active())
 
-            for seq_k, force_k in (("<Return>", False), ("<KP_Enter>", False), ("<Control-Return>", True), ("<Control-KP_Enter>", True)):
-                entry_code_widget.bind(seq_k, lambda e, f=force_k: valider_code_actif(f))
-            entry_code_widget.bind("<Escape>", lambda e: self._ignorer_video_active())
-            if entry_nom_v is not None:
-                entry_nom_v.bind("<Return>", lambda e: valider_code_actif(False))
-                entry_nom_v.bind("<KP_Enter>", lambda e: valider_code_actif(False))
-                entry_nom_v.bind("<Escape>", lambda e: self._ignorer_video_active())
+        fr = tk.Frame(self.root, bg="#202024", padx=8, pady=6)
+        fr.pack(fill="x", padx=12, pady=(4, 6))
+        tk.Label(fr, text="🔎 Chercher artiste BD ou nouveau nom :", bg="#202024", fg="#a1a1aa", font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x", pady=(0, 3))
+        fi = tk.Frame(fr, bg="#202024")
+        fi.pack(fill="x")
+        er = tk.Entry(fi, textvariable=self.var_recherche_artiste, font=("Segoe UI", 10, "bold"), bg="#27272a", fg="white", insertbackground="white", relief="flat")
+        er.pack(side="left", fill="x", expand=True, ipady=3)
+        res_live, lb_vis = [], {"e": False}
+        lb_live = tk.Listbox(fr, bg="#18181b", fg="#f4f4f5", selectbackground="#0f766e", font=("Segoe UI", 9), relief="flat", height=4, activestyle="none")
 
-        frame_rech_box = tk.Frame(self.root, bg="#202024", padx=8, pady=6)
-        frame_rech_box.pack(fill="x", padx=12, pady=(4, 6))
-        tk.Label(frame_rech_box, text="🔎 Chercher artiste existant (BD) ou écrire nouveau nom :", bg="#202024", fg="#a1a1aa", font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x", pady=(0, 3))
-        frame_input = tk.Frame(frame_rech_box, bg="#202024")
-        frame_input.pack(fill="x")
-        entry_rech = tk.Entry(frame_input, textvariable=self.var_recherche_artiste, font=("Segoe UI", 10, "bold"), bg="#27272a", fg="white", insertbackground="white", relief="flat")
-        entry_rech.pack(side="left", fill="x", expand=True, ipady=3)
-        resultats_live = []
-        lb_live = tk.Listbox(frame_rech_box, bg="#18181b", fg="#f4f4f5", selectbackground="#0f766e", font=("Segoe UI", 9), relief="flat", height=4, activestyle="none")
-        lb_visible = {"etat": False}
+        def ch_lb(_=None):
+            s = lb_live.curselection()
+            if s and 0 <= s[0] < len(res_live):
+                self._selectionner_artiste_existant(info_bd=res_live[s[0]])
 
-        def choisir_depuis_liste(_=None):
-            sel = lb_live.curselection()
-            if sel and 0 <= sel[0] < len(resultats_live):
-                self._selectionner_artiste_existant(info_bd=resultats_live[sel[0]])
-
-        def valider_nom_saisi(_=None):
-            nom_t = self.var_recherche_artiste.get().strip()
-            if not nom_t:
+        def val_nom(_=None):
+            nt = self.var_recherche_artiste.get().strip()
+            if not nt:
                 return
-            exacts, _ = self._chercher_artistes_live(nom_t)
-            if exacts:
-                self._selectionner_artiste_existant(info_bd=exacts[0])
-                return
-            self.var_recherche_artiste.set("")
-            self._definir_artiste_nom(nom_t)
+            ex, _ = self._chercher_artistes_live(nt)
+            if ex:
+                self._selectionner_artiste_existant(info_bd=ex[0])
+            else:
+                self.var_recherche_artiste.set("")
+                self._definir_artiste_nom(nt)
 
-        tk.Button(frame_input, text="✖", command=lambda: (self.var_recherche_artiste.set(""), entry_rech.focus_set()), bg="#52525b", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(4, 0))
-        tk.Button(frame_input, text="↵", command=valider_nom_saisi, bg="#16a34a", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(4, 0))
-        lbl_rech_res = tk.Label(frame_rech_box, text="Tape pour chercher en BD (clic sur résultat = sélectionner, Entrée = valider)", bg="#202024", fg="#a1a1aa", font=("Segoe UI", 8), anchor="w", wraplength=LARGEUR_POPUP - 44, justify="left")
-        lbl_rech_res.pack(fill="x", pady=(4, 0))
+        tk.Button(fi, text="✖", command=lambda: (self.var_recherche_artiste.set(""), er.focus_set()), bg="#52525b", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(4, 0))
+        tk.Button(fi, text="↵", command=val_nom, bg="#16a34a", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(4, 0))
+        lr = tk.Label(fr, text="Tape pour chercher en BD", bg="#202024", fg="#a1a1aa", font=("Segoe UI", 8), anchor="w", wraplength=LARGEUR_POPUP - 44, justify="left")
+        lr.pack(fill="x", pady=(4, 0))
 
-        def maj_verif_artiste(*_):
-            if not lbl_rech_res.winfo_exists():
+        def maj_r(*_):
+            if not lr.winfo_exists():
                 return
-            brut = self.var_recherche_artiste.get().strip()
-            resultats_live.clear()
+            b = self.var_recherche_artiste.get().strip()
+            res_live.clear()
             lb_live.delete(0, tk.END)
-            if not brut:
-                lbl_rech_res.config(text="Tape pour chercher en BD (clic sur résultat = sélectionner, Entrée = valider)", fg="#a1a1aa")
-                if lb_visible["etat"]:
+            if not b:
+                lr.config(text="Tape pour chercher en BD", fg="#a1a1aa")
+                if lb_vis["e"]:
                     lb_live.pack_forget()
-                    lb_visible["etat"] = False
+                    lb_vis["e"] = False
                     self._placer_en_bas_a_droite()
                 return
-            exacts, proches = self._chercher_artistes_live(brut)
-            for info in (exacts + proches)[:8]:
-                resultats_live.append(info)
-                lb_live.insert(tk.END, f"{'✅' if info in exacts else '🎯'} {raccourcir(info[1], 28)} [{info[2]}, {info[3]}v]")
-            if exacts:
-                lbl_rech_res.config(text=f"✅ EXISTE EN BD : {raccourcir(exacts[0][1], 24)} [{exacts[0][2]}, {exacts[0][3]}v] (Entrée/clic)", fg="#86efac")
-            elif proches:
-                lbl_rech_res.config(text=f"🔍 {len(proches)} proche(s) — clique ci-dessous :", fg="#93c5fd")
-            else:
-                lbl_rech_res.config(text=f"🆕 Absent de la BD : '{raccourcir(brut, 30)}' (Entrée = créer nouveau)", fg="#fca5a5")
-            if resultats_live:
-                lb_live.config(height=min(5, len(resultats_live)))
-                if not lb_visible["etat"]:
+            ex, pr = self._chercher_artistes_live(b)
+            for info in (ex + pr)[:8]:
+                res_live.append(info)
+                lb_live.insert(tk.END, f"{'✅' if info in ex else '🎯'} {raccourcir(info[1], 28)} [{info[2]}, {info[3]}v]")
+            lr.config(text=f"✅ {raccourcir(ex[0][1], 24)} [{ex[0][2]}, {ex[0][3]}v]" if ex else (f"🔍 {len(pr)} proche(s)" if pr else f"🆕 Nouveau : {raccourcir(b, 26)}"), fg="#86efac" if ex else ("#93c5fd" if pr else "#fca5a5"))
+            if res_live:
+                lb_live.config(height=min(5, len(res_live)))
+                if not lb_vis["e"]:
                     lb_live.pack(fill="x", pady=(4, 0))
-                    lb_visible["etat"] = True
-            elif lb_visible["etat"]:
+                    lb_vis["e"] = True
+            elif lb_vis["e"]:
                 lb_live.pack_forget()
-                lb_visible["etat"] = False
+                lb_vis["e"] = False
             self._placer_en_bas_a_droite()
 
-        lb_live.bind("<ButtonRelease-1>", choisir_depuis_liste)
-        lb_live.bind("<Double-Button-1>", choisir_depuis_liste)
-        lb_live.bind("<Return>", choisir_depuis_liste)
-        entry_rech.bind("<Down>", lambda e: (lb_live.focus_set(), lb_live.selection_clear(0, tk.END), lb_live.selection_set(0), "break")[-1] if lb_visible["etat"] and resultats_live else None)
-        for mode, cb_name in self.var_recherche_artiste.trace_info():
-            if "write" in mode:
-                self.var_recherche_artiste.trace_remove("write", cb_name)
-        self.var_recherche_artiste.trace_add("write", maj_verif_artiste)
-        maj_verif_artiste()
-        entry_rech.bind("<Return>", valider_nom_saisi)
+        for m, cbn in self.var_recherche_artiste.trace_info():
+            if "write" in m:
+                self.var_recherche_artiste.trace_remove("write", cbn)
+        self.var_recherche_artiste.trace_add("write", maj_r)
+        lb_live.bind("<ButtonRelease-1>", ch_lb)
+        lb_live.bind("<Double-Button-1>", ch_lb)
+        lb_live.bind("<Return>", ch_lb)
+        er.bind("<Return>", val_nom)
+        maj_r()
 
-        frame_flags = tk.Frame(self.root, bg="#18181b")
-        frame_flags.pack(fill="x", padx=12, pady=2)
-        tk.Checkbutton(frame_flags, text="pv (plus de vidéos)", variable=self.var_pv, command=self._note_flag, bg="#18181b", fg="#fbbf24", selectcolor="#27272a", activebackground="#18181b", font=("Segoe UI", 9)).pack(side="left", padx=(0, 12))
-        tk.Checkbutton(frame_flags, text="pp (plus de photos)", variable=self.var_pp, command=self._note_flag, bg="#18181b", fg="#fbbf24", selectcolor="#27272a", activebackground="#18181b", font=("Segoe UI", 9)).pack(side="left")
+        ff = tk.Frame(self.root, bg="#18181b")
+        ff.pack(fill="x", padx=12, pady=2)
+        tk.Checkbutton(ff, text="pv (plus de vidéos)", variable=self.var_pv, bg="#18181b", fg="#fbbf24", selectcolor="#27272a", activebackground="#18181b", font=("Segoe UI", 9)).pack(side="left", padx=(0, 12))
+        tk.Checkbutton(ff, text="pp (plus de photos)", variable=self.var_pp, bg="#18181b", fg="#fbbf24", selectcolor="#27272a", activebackground="#18181b", font=("Segoe UI", 9)).pack(side="left")
 
-        frame_btns = tk.Frame(self.root, bg="#18181b")
-        frame_btns.pack(fill="x", padx=10, pady=(4, 10))
-        tk.Button(frame_btns, text="⏱️ Temps", command=self._cliquer_temps, bg="#16a34a", fg="white", relief="flat", padx=6, pady=4, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 4))
-        tk.Button(frame_btns, text="✅ Terminé artiste", command=self._terminer_artiste_manuel, bg="#2563eb", fg="white", relief="flat", padx=6, pady=4, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 4))
-        tk.Button(frame_btns, text="↩️ Annuler vidéo", command=self._annuler_derniere_video, bg="#3f3f46", fg="white", relief="flat", padx=6, pady=4, font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
-        tk.Button(frame_btns, text="🟢 Activé" if self.aspiration_active else "🔴 Désactivé", command=self._basculer_aspiration, bg="#16a34a" if self.aspiration_active else "#dc2626", fg="white", relief="flat", padx=6, pady=4, font=("Segoe UI", 9, "bold")).pack(side="right")
+        fb = tk.Frame(self.root, bg="#18181b")
+        fb.pack(fill="x", padx=10, pady=(4, 10))
+        tk.Button(fb, text="⏱️ Temps", command=self._cliquer_temps, bg="#16a34a", fg="white", relief="flat", padx=6, pady=4, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 4))
+        tk.Button(fb, text="✅ Terminé artiste", command=self._terminer_artiste_manuel, bg="#2563eb", fg="white", relief="flat", padx=6, pady=4, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 4))
+        tk.Button(fb, text="↩️ Annuler vidéo", command=self._annuler_derniere_video, bg="#3f3f46", fg="white", relief="flat", padx=6, pady=4, font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
+        tk.Button(fb, text="🟢 Activé" if self.aspiration_active else "🔴 Désactivé", command=self._basculer_aspiration, bg="#16a34a" if self.aspiration_active else "#dc2626", fg="white", relief="flat", padx=6, pady=4, font=("Segoe UI", 9, "bold")).pack(side="right")
 
         self._placer_en_bas_a_droite()
-        if focus_code and entry_code_widget is not None:
+        if focus_code and entry_code is not None:
             forcer_focus_windows(self.root)
-            entry_code_widget.focus_set()
-            entry_code_widget.select_range(0, tk.END)
+            entry_code.focus_set()
+            entry_code.select_range(0, tk.END)
 
     def _ouvrir_selecteur_artiste_existant(self, on_retour):
-        etait_en_saisie = self.en_saisie
-        if not etait_en_saisie:
+        et = self.en_saisie
+        if not et:
             self._sauvegarder_fenetre_precedente()
         self.en_saisie = True
         self._vider_fenetre()
-        self.root.title("Choisir un artiste existant")
-        artistes_fichier = extraire_artistes_fichier(self.fichier_sortie)
-        mode_source, items_affiches = {"val": "fichier"}, []
-        tk.Label(self.root, text="🎯 Ajouter des vidéos à un artiste existant :", bg="#18181b", fg="#f4f4f5", font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", padx=12, pady=(10, 4))
-        frame_tabs = tk.Frame(self.root, bg="#18181b")
-        frame_tabs.pack(fill="x", padx=12, pady=(0, 6))
-        btn_tab_fic = tk.Button(frame_tabs, text=f"📄 Ce fichier ({len(artistes_fichier)})", relief="flat", padx=8, pady=3, font=("Segoe UI", 8, "bold"))
-        btn_tab_fic.pack(side="left", padx=(0, 6))
-        btn_tab_bd = tk.Button(frame_tabs, text=f"📚 Base BD ({len(self.liste_artistes_bd)})", relief="flat", padx=8, pady=3, font=("Segoe UI", 8, "bold"))
-        btn_tab_bd.pack(side="left")
-        var_filtre = tk.StringVar(value="")
-        entry_filtre = tk.Entry(self.root, textvariable=var_filtre, font=("Segoe UI", 10, "bold"), bg="#27272a", fg="white", insertbackground="white", relief="flat")
-        entry_filtre.pack(fill="x", padx=12, pady=(0, 6), ipady=4)
-        listbox = tk.Listbox(self.root, bg="#27272a", fg="#f4f4f5", selectbackground="#0f766e", font=("Segoe UI", 9), relief="flat", height=9, activestyle="none")
-        listbox.pack(fill="x", padx=12, pady=(0, 8))
+        arts, mode, items = extraire_artistes_fichier(self.fichier_sortie), {"v": "fichier"}, []
+        tk.Label(self.root, text="🎯 Choisir un artiste existant :", bg="#18181b", fg="#f4f4f5", font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", padx=12, pady=(10, 4))
+        ft = tk.Frame(self.root, bg="#18181b")
+        ft.pack(fill="x", padx=12, pady=(0, 6))
+        bf = tk.Button(ft, text=f"📄 Ce fichier ({len(arts)})", relief="flat", padx=8, pady=3, font=("Segoe UI", 8, "bold"))
+        bf.pack(side="left", padx=(0, 6))
+        bb = tk.Button(ft, text=f"📚 Base BD ({len(self.liste_artistes_bd)})", relief="flat", padx=8, pady=3, font=("Segoe UI", 8, "bold"))
+        bb.pack(side="left")
+        vf = tk.StringVar(value="")
+        ef = tk.Entry(self.root, textvariable=vf, font=("Segoe UI", 10, "bold"), bg="#27272a", fg="white", insertbackground="white", relief="flat")
+        ef.pack(fill="x", padx=12, pady=(0, 6), ipady=4)
+        lb = tk.Listbox(self.root, bg="#27272a", fg="#f4f4f5", selectbackground="#0f766e", font=("Segoe UI", 9), relief="flat", height=9, activestyle="none")
+        lb.pack(fill="x", padx=12, pady=(0, 8))
 
-        def maj_liste(*_):
-            if not listbox.winfo_exists():
+        def maj(*_):
+            if not lb.winfo_exists():
                 return
-            q = var_filtre.get().strip()
-            q_norm, q_sa = normaliser_texte(q), enlever_accents(q).lower().strip()
-            items_affiches.clear()
-            listbox.delete(0, tk.END)
-            if mode_source["val"] == "bd":
-                btn_tab_bd.config(bg="#0f766e", fg="white")
-                btn_tab_fic.config(bg="#3f3f46", fg="#d4d4d8")
-                liste = (self._chercher_artistes_live(q, inclure_page=True)[0] + self._chercher_artistes_live(q, inclure_page=True)[1])[:80] if q else sorted((info for info, _ in self.liste_artistes_bd), key=lambda x: x[1].lower())[:80]
-                for info in liste:
-                    items_affiches.append(("bd", info))
-                    listbox.insert(tk.END, f"{raccourcir(info[1], 29)} [{info[2]}, {info[3]}v]")
+            q = vf.get().strip()
+            qn, qs = normaliser_texte(q), enlever_accents(q).lower().strip()
+            items.clear()
+            lb.delete(0, tk.END)
+            if mode["v"] == "bd":
+                bb.config(bg="#0f766e", fg="white")
+                bf.config(bg="#3f3f46", fg="#d4d4d8")
+                lst = (self._chercher_artistes_live(q, True)[0] + self._chercher_artistes_live(q, True)[1])[:80] if q else sorted((i for i, _ in self.liste_artistes_bd), key=lambda x: x[1].lower())[:80]
+                for i in lst:
+                    items.append(("bd", i))
+                    lb.insert(tk.END, f"{raccourcir(i[1], 29)} [{i[2]}, {i[3]}v]")
             else:
-                btn_tab_bd.config(bg="#3f3f46", fg="#d4d4d8")
-                btn_tab_fic.config(bg="#0f766e", fg="white")
-                for nom, lien, nb_v in reversed(artistes_fichier):
-                    cible = f"{nom} {lien}".lower()
-                    if not q_norm or q_norm in cible or (q_sa and q_sa in enlever_accents(cible)):
-                        info_bd = (self._trouver_artiste_par_nom(nom) if nom else None) or (self._trouver_artiste_par_profil(lien) if lien else None)
-                        items_affiches.append(("fichier", (nom, lien, nb_v, info_bd)))
-                        listbox.insert(tk.END, f"{raccourcir(nom or raccourcir(lien, 24), 24)} ({nb_v}v ici{f' | BD:{info_bd[2]}' if info_bd else ''})")
-            if items_affiches:
-                listbox.selection_set(0)
+                bb.config(bg="#3f3f46", fg="#d4d4d8")
+                bf.config(bg="#0f766e", fg="white")
+                for nm, ln, nv in reversed(arts):
+                    cb = f"{nm} {ln}".lower()
+                    if not qn or qn in cb or (qs and qs in enlever_accents(cb)):
+                        ib = (self._trouver_artiste_par_nom(nm) if nm else None) or (self._trouver_artiste_par_profil(ln) if ln else None)
+                        items.append(("f", (nm, ln, nv, ib)))
+                        lb.insert(tk.END, f"{raccourcir(nm or ln, 24)} ({nv}v ici)")
+            if items:
+                lb.selection_set(0)
 
-        btn_tab_bd.config(command=lambda: (mode_source.update(val="bd"), maj_liste(), entry_filtre.focus_set()))
-        btn_tab_fic.config(command=lambda: (mode_source.update(val="fichier"), maj_liste(), entry_filtre.focus_set()))
-
-        def quitter_selecteur():
-            self.en_saisie = etait_en_saisie
+        def q_sel():
+            self.en_saisie = et
             on_retour()
-            if not etait_en_saisie:
+            if not et:
                 self._restaurer_fenetre_precedente()
 
-        def valider_choix(_=None):
-            if not items_affiches:
+        def val(_=None):
+            if not items:
                 return
-            sel = listbox.curselection()
-            idx = sel[0] if sel else 0
-            if not (0 <= idx < len(items_affiches)):
-                return
-            src, data = items_affiches[idx]
-            self.en_saisie = etait_en_saisie
+            s = lb.curselection()
+            src, d = items[s[0] if s else 0]
+            self.en_saisie = et
             try:
-                if src == "bd":
-                    self._selectionner_artiste_existant(info_bd=data)
-                else:
-                    self._selectionner_artiste_existant(info_bd=data[3], nom_libre=data[0], lien_libre=data[1])
+                self._selectionner_artiste_existant(info_bd=d) if src == "bd" else self._selectionner_artiste_existant(info_bd=d[3], nom_libre=d[0], lien_libre=d[1])
             finally:
-                if not etait_en_saisie:
+                if not et:
                     self._restaurer_fenetre_precedente()
 
-        def bouger_sel(delta):
-            if not items_affiches:
-                return "break"
-            sel = listbox.curselection()
-            nxt = max(0, min(len(items_affiches) - 1, (sel[0] if sel else 0) + delta))
-            listbox.selection_clear(0, tk.END)
-            listbox.selection_set(nxt)
-            listbox.see(nxt)
-            return "break"
-
-        var_filtre.trace_add("write", maj_liste)
-        listbox.bind("<Double-Button-1>", valider_choix)
-        entry_filtre.bind("<Down>", lambda e: bouger_sel(1))
-        entry_filtre.bind("<Up>", lambda e: bouger_sel(-1))
+        bb.config(command=lambda: (mode.update(v="bd"), maj(), ef.focus_set()))
+        bf.config(command=lambda: (mode.update(v="fichier"), maj(), ef.focus_set()))
+        vf.trace_add("write", maj)
+        lb.bind("<Double-Button-1>", val)
         fb = tk.Frame(self.root, bg="#18181b")
         fb.pack(fill="x", padx=12, pady=(0, 10))
-        tk.Button(fb, text="✅ Choisir (Entrée)", command=valider_choix, bg="#16a34a", fg="white", relief="flat", padx=10, pady=4, font=("Segoe UI", 9, "bold")).pack(side="left")
-        tk.Button(fb, text="Retour (Échap)", command=quitter_selecteur, bg="#3f3f46", fg="white", relief="flat", padx=10, pady=4, font=("Segoe UI", 9)).pack(side="right")
-        self.root.bind("<Return>", valider_choix)
-        self.root.bind("<Control-Return>", valider_choix)
-        self.root.bind("<Escape>", lambda e: quitter_selecteur())
-        self.root.protocol("WM_DELETE_WINDOW", quitter_selecteur)
-        maj_liste()
+        tk.Button(fb, text="✅ Choisir", command=val, bg="#16a34a", fg="white", relief="flat", padx=10, pady=4, font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Button(fb, text="Retour", command=q_sel, bg="#3f3f46", fg="white", relief="flat", padx=10, pady=4, font=("Segoe UI", 9)).pack(side="right")
+        self.root.bind("<Return>", val)
+        self.root.bind("<Escape>", lambda e: q_sel())
+        self.root.protocol("WM_DELETE_WINDOW", q_sel)
+        maj()
         self._placer_en_bas_a_droite()
         forcer_focus_windows(self.root)
-        entry_filtre.focus_set()
+        ef.focus_set()
 
     def _ouvrir_selecteur_fichier(self, on_retour):
-        etait_en_saisie = self.en_saisie
-        if not etait_en_saisie:
+        et = self.en_saisie
+        if not et:
             self._sauvegarder_fenetre_precedente()
         self.en_saisie = True
         self._vider_fenetre()
-        self.root.title("Changer le fichier de sortie")
-        tk.Label(self.root, text="📂 Choisis un fichier ou tape un nouveau nom :", bg="#18181b", fg="#f4f4f5", font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", padx=12, pady=(10, 4))
-        var_nom = tk.StringVar(value=self.fichier_sortie)
-        entry_f = tk.Entry(self.root, textvariable=var_nom, font=("Segoe UI", 11, "bold"), bg="#27272a", fg="white", insertbackground="white", relief="flat")
-        entry_f.pack(fill="x", padx=12, pady=(0, 8), ipady=4)
-        fichiers = sorted(fn for fn in os.listdir(".") if os.path.isfile(fn) and fn.lower().startswith("r ") and fn.lower().endswith(".txt"))
-        if "liste.txt" not in fichiers:
-            fichiers.append("liste.txt")
-        if self.fichier_sortie not in fichiers:
-            fichiers.insert(0, self.fichier_sortie)
-        listbox = tk.Listbox(self.root, bg="#27272a", fg="#f4f4f5", selectbackground="#2563eb", font=("Segoe UI", 10), relief="flat", height=8)
-        listbox.pack(fill="x", padx=12, pady=(0, 8))
-        for fn in fichiers:
-            listbox.insert(tk.END, fn)
+        tk.Label(self.root, text="📂 Fichier de sortie :", bg="#18181b", fg="#f4f4f5", font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", padx=12, pady=(10, 4))
+        vn = tk.StringVar(value=self.fichier_sortie)
+        ef = tk.Entry(self.root, textvariable=vn, font=("Segoe UI", 11, "bold"), bg="#27272a", fg="white", insertbackground="white", relief="flat")
+        ef.pack(fill="x", padx=12, pady=(0, 8), ipady=4)
+        fns = sorted(f for f in os.listdir(".") if os.path.isfile(f) and f.lower().startswith("r ") and f.lower().endswith(".txt"))
+        if "liste.txt" not in fns:
+            fns.append("liste.txt")
+        if self.fichier_sortie not in fns:
+            fns.insert(0, self.fichier_sortie)
+        lb = tk.Listbox(self.root, bg="#27272a", fg="#f4f4f5", selectbackground="#2563eb", font=("Segoe UI", 10), relief="flat", height=8)
+        lb.pack(fill="x", padx=12, pady=(0, 8))
+        for f in fns:
+            lb.insert(tk.END, f)
 
-        def sur_clic(_=None):
-            sel = listbox.curselection()
-            if sel:
-                var_nom.set(listbox.get(sel[0]))
-
-        def quitter_selecteur():
-            self.en_saisie = etait_en_saisie
+        def q_sel():
+            self.en_saisie = et
             on_retour()
-            if not etait_en_saisie:
+            if not et:
                 self._restaurer_fenetre_precedente()
 
-        def valider_f():
-            nouveau = var_nom.get().strip()
-            if not nouveau:
+        def val(_=None):
+            nv = vn.get().strip()
+            if not nv:
                 return
-            if not os.path.splitext(nouveau)[1]:
-                nouveau += ".txt"
-            if nouveau != self.fichier_sortie:
+            if not os.path.splitext(nv)[1]:
+                nv += ".txt"
+            if nv != self.fichier_sortie:
                 self._flush_autosave_si_pret()
                 self._nettoyer_video_active_sans_code()
                 self._finaliser_bloc()
-                self.fichier_sortie = nouveau
-                self.nb_artistes_fichier = compter_artistes_avec_videos(self.fichier_sortie)
-                self.dernier_clip = ""
-                print(f"📂 Fichier changé -> {self.fichier_sortie} ({self.nb_artistes_fichier} artiste(s))")
-            quitter_selecteur()
+                self.fichier_sortie, self.nb_artistes_fichier, self.dernier_clip = nv, compter_artistes_avec_videos(nv), ""
+            q_sel()
 
-        listbox.bind("<<ListboxSelect>>", sur_clic)
-        listbox.bind("<Double-Button-1>", lambda e: (sur_clic(), valider_f()))
+        lb.bind("<<ListboxSelect>>", lambda e: vn.set(lb.get(lb.curselection()[0])) if lb.curselection() else None)
+        lb.bind("<Double-Button-1>", val)
         fb = tk.Frame(self.root, bg="#18181b")
         fb.pack(fill="x", padx=12, pady=(0, 10))
-        tk.Button(fb, text="✅ OK (Entrée)", command=valider_f, bg="#16a34a", fg="white", relief="flat", padx=10, pady=4, font=("Segoe UI", 9, "bold")).pack(side="left")
-        tk.Button(fb, text="Retour (Échap)", command=quitter_selecteur, bg="#3f3f46", fg="white", relief="flat", padx=10, pady=4, font=("Segoe UI", 9)).pack(side="right")
-        self.root.bind("<Return>", lambda e: valider_f())
-        self.root.bind("<Control-Return>", lambda e: valider_f())
-        self.root.bind("<Escape>", lambda e: quitter_selecteur())
-        self.root.protocol("WM_DELETE_WINDOW", quitter_selecteur)
+        tk.Button(fb, text="✅ OK", command=val, bg="#16a34a", fg="white", relief="flat", padx=10, pady=4, font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Button(fb, text="Retour", command=q_sel, bg="#3f3f46", fg="white", relief="flat", padx=10, pady=4, font=("Segoe UI", 9)).pack(side="right")
+        self.root.bind("<Return>", val)
+        self.root.bind("<Escape>", lambda e: q_sel())
+        self.root.protocol("WM_DELETE_WINDOW", q_sel)
         self._placer_en_bas_a_droite()
         forcer_focus_windows(self.root)
-        entry_f.focus_set()
-        entry_f.select_range(0, tk.END)
+        ef.focus_set()
+        ef.select_range(0, tk.END)
 
     def _traiter_lien_video(self, texte, tab_id="", source="clip"):
         cle_v = cle_lien_contenu(texte)
         self._flush_autosave_si_pret()
-
         if self.video_active_url and cle_lien_contenu(self.video_active_url) == cle_v:
             self._sauvegarder_fenetre_precedente()
-            msg = f"ℹ️ Vidéo déjà active (code : '{self.video_active_code}') — modifie pour remplacer" if self.video_active_code else "ℹ️ Vidéo déjà prête — tape le code"
+            msg = f"ℹ️ Vidéo déjà active (code : '{self.video_active_code}')" if self.video_active_code else "ℹ️ Vidéo déjà prête — tape le code"
             self._afficher_vue_attente(msg, coul_extra="#fde047", focus_code=True)
             self._afficher_toast(msg, bg="#1d4ed8")
             return {"ok": True, "saved": False, "deja_active": True, "message": msg}
-
         if any(cle_lien_contenu(v[1]) == cle_v for v in (self.videos_existantes_bloc + self.videos + self.videos_transit)):
-            print(f"⚠️ Lien vidéo déjà présent / en transit : {texte}")
-            self._afficher_vue_attente("⚠️ Lien vidéo déjà présent / en transit")
+            self._afficher_vue_attente("⚠️ Lien vidéo déjà présent")
             self._afficher_toast("⚠️ Lien vidéo déjà présent", bg="#b45309")
-            return {"ok": True, "saved": False, "deja_present": True, "message": "Lien vidéo déjà présent"}
-
-        info_conflit = None
+            return {"ok": True, "saved": False, "deja_present": True}
+        conflit = None
         if VERIFIER_LIEN_BD == 1 and cle_v in self.liens_contenus:
-            cart_id_bd, cfichier_bd, cart_nom_bd, cart_page_bd = self.liens_contenus[cle_v]
-            if self.artiste_bd and self.artiste_bd[0] == cart_id_bd:
-                info_conflit = f"⚠️ Ce lien existe déjà en BD pour CET artiste ({cfichier_bd})."
-            else:
-                info_conflit = f"🚨 LIEN EXISTE DÉJÀ EN BD sur {cfichier_bd} (artiste : {cart_nom_bd}, page : {cart_page_bd}) !"
+            cid, cf, cn, cp = self.liens_contenus[cle_v]
+            conflit = f"⚠️ Existe déjà en BD pour CET artiste ({cf})." if (self.artiste_bd and self.artiste_bd[0] == cid) else f"🚨 LIEN EN BD : {cf} ({cn}, {cp}) !"
         elif cle_v in self.liens_session:
-            info_conflit = f"🚨 Ce lien a déjà été capturé plus haut pour '{self.liens_session[cle_v]}' !"
-
+            conflit = f"🚨 Déjà capturé plus haut pour '{self.liens_session[cle_v]}' !"
         self._sauvegarder_fenetre_precedente()
-        tag_src = "[CLIC]" if source == "clic" else "[CLIP]"
-
         if self.video_active_url and not self.video_active_code:
-            ancien_url, etait_transit = self.video_active_url, self.video_active_dans_transit
-            if self._remplacer_lien_sans_code(ancien_url, texte, dans_transit=etait_transit):
-                self.video_active_url, self.video_active_code = texte, ""
-                self.video_active_conflit, self.video_active_tab_id, self.video_active_ts = info_conflit, tab_id, time.monotonic()
-                print(f"   🔄 {tag_src} Lien sans code remplacé : {raccourcir(ancien_url, 32)} -> {texte}")
-                msg_r = "🔄 Ancien lien sans code remplacé — tape le code !"
-                self._afficher_vue_attente(msg_r, coul_extra="#fde047", focus_code=True)
+            if self._remplacer_lien_sans_code(self.video_active_url, texte, dans_transit=self.video_active_dans_transit):
+                self.video_active_url, self.video_active_code, self.video_active_conflit, self.video_active_tab_id, self.video_active_ts = texte, "", conflit, tab_id, time.monotonic()
+                self._afficher_vue_attente("🔄 Ancien lien sans code remplacé !", coul_extra="#fde047", focus_code=True)
                 self._afficher_toast("🔄 Nouveau lien sauvé (ancien écrasé) !", bg="#1d4ed8")
-                return {"ok": True, "saved": True, "remplace": True, "conflit": bool(info_conflit), "message": msg_r}
+                return {"ok": True, "saved": True, "remplace": True}
             self._nettoyer_video_active_sans_code()
-
         if self.artiste_nom or self.artiste_bd or self.lien_profil:
             if self.videos_transit:
                 self._flusher_transit_dans_artiste()
             num = len(self.videos_existantes_bloc) + len(self.videos) + 1
             self._ecrire_video_disque("", texte)
-            self.video_active_dans_transit = False
-            print(f"   💾 {tag_src} Lien vidéo #{num} sauvé (en attente de code) : {texte}")
-            msg_ok = f"💾 Lien vidéo #{num} sauvegardé !"
+            self.video_active_dans_transit, msg_ok = False, f"💾 Lien vidéo #{num} sauvegardé !"
         else:
             num = len(self.videos_transit) + 1
             self.videos_transit.append(("", texte))
             ajouter_video_transit("", texte, FICHIER_TRANSIT)
-            self.video_active_dans_transit = True
-            print(f"   ⏳ {tag_src} Lien transit #{num} sauvé dans {FICHIER_TRANSIT} : {texte}")
-            msg_ok = f"⏳ Lien sauvé dans {FICHIER_TRANSIT} !"
-
-        self.video_active_url, self.video_active_code = texte, ""
-        self.video_active_conflit, self.video_active_num = info_conflit, num
-        self.video_active_tab_id, self.video_active_ts = tab_id, time.monotonic()
+            self.video_active_dans_transit, msg_ok = True, f"⏳ Lien sauvé dans {FICHIER_TRANSIT} !"
+        self.video_active_url, self.video_active_code, self.video_active_conflit, self.video_active_num, self.video_active_tab_id, self.video_active_ts = texte, "", conflit, num, tab_id, time.monotonic()
         self._afficher_vue_attente(msg_ok, coul_extra="#86efac", focus_code=True)
         self._afficher_toast(msg_ok, bg="#15803d")
-        return {"ok": True, "saved": True, "remplace": False, "conflit": bool(info_conflit), "num": num, "message": msg_ok}
+        return {"ok": True, "saved": True, "remplace": False, "num": num}
 
     def _traiter_presse_papier(self, texte):
         if est_lien_video(texte):
-            self._traiter_lien_video(texte, tab_id="", source="clip")
+            self._traiter_lien_video(texte, source="clip")
             return
         if texte.lower().startswith("http"):
-            profil_propre = nettoyer_lien_profil(texte)
-            kp_nouveau = cle_lien_profil(profil_propre)
-            art_par_profil = self._trouver_artiste_par_profil(profil_propre)
-            if self.lien_profil and kp_nouveau and kp_nouveau == cle_lien_profil(self.lien_profil):
-                self._afficher_vue_attente("🔗 Profil déjà sélectionné")
+            pp = nettoyer_lien_profil(texte)
+            kp = cle_lien_profil(pp)
+            ap = self._trouver_artiste_par_profil(pp)
+            if self.lien_profil and kp and kp == cle_lien_profil(self.lien_profil):
                 return
-            if self.bloc_cible_idx is not None and not self.profil_ecrit_disque:
-                if not art_par_profil or not self.artiste_bd or art_par_profil[0] == self.artiste_bd[0]:
-                    self.lien_profil = profil_propre
-                    if not self.artiste_bd:
-                        self.artiste_bd = art_par_profil
-                    self._ecrire_profil_si_besoin()
-                    self._afficher_vue_attente()
-                    return
+            if self.bloc_cible_idx is not None and not self.profil_ecrit_disque and (not ap or not self.artiste_bd or ap[0] == self.artiste_bd[0]):
+                self.lien_profil, self.artiste_bd = pp, self.artiste_bd or ap
+                self._ecrire_profil_si_besoin()
+                self._afficher_vue_attente()
+                return
             self._flush_autosave_si_pret()
             self._nettoyer_video_active_sans_code()
             if self.videos or (self.bloc_ouvert_disque and self.profil_ecrit_disque):
                 self._finaliser_bloc()
-            elif self.artiste_bd:
-                kp_bd = cle_lien_profil(self.artiste_bd[4])
-                if kp_bd and kp_nouveau and kp_bd != kp_nouveau:
-                    self._finaliser_bloc()
-            bloc_existant = self._trouver_bloc_dans_fichier(lien=profil_propre, info_bd=art_par_profil)
-            if bloc_existant:
-                self._attacher_bloc_fichier(bloc_existant, info_bd=art_par_profil)
-                nb_t = self._flusher_transit_dans_artiste()
-                total_v = len(self.videos_existantes_bloc) + len(self.videos)
-                msg = f"📤 {nb_t} vidéo(s) transférée(s) -> '{raccourcir(self.artiste_nom or profil_propre, 22)}' ({total_v}v)" if nb_t > 0 else f"ℹ️ Bloc existant repris ({total_v}v) — clique/copie les vidéos"
-                self._afficher_vue_attente(msg, coul_extra="#ffffff" if nb_t == 0 else None)
+            b = self._trouver_bloc_dans_fichier(lien=pp, info_bd=ap)
+            if b:
+                self._attacher_bloc_fichier(b, info_bd=ap)
+                nt = self._flusher_transit_dans_artiste()
+                self._afficher_vue_attente(f"📤 {nt} vidéo(s) transférée(s)" if nt else f"ℹ️ Bloc repris ({len(self.videos_existantes_bloc)}v)", coul_extra="#ffffff" if not nt else None)
                 return
-            self.lien_profil = profil_propre
-            if art_par_profil and not self.artiste_bd:
-                self.artiste_bd = art_par_profil
+            self.lien_profil = pp
+            if ap and not self.artiste_bd:
+                self.artiste_bd = ap
                 if not self.artiste_nom:
-                    self.artiste_nom, self.nom_auto_bd = art_par_profil[1], True
+                    self.artiste_nom, self.nom_auto_bd = ap[1], True
             self._ecrire_profil_si_besoin()
             if self.videos_transit:
-                nb_t = self._flusher_transit_dans_artiste()
-                if nb_t > 0:
-                    self._afficher_vue_attente(f"📤 {nb_t} vidéo(s) attribuée(s) à '{raccourcir(self.artiste_nom or profil_propre, 22)}' !")
+                nt = self._flusher_transit_dans_artiste()
+                if nt:
+                    self._afficher_vue_attente(f"📤 {nt} vidéo(s) attribuée(s) !")
                     return
             self._afficher_vue_attente()
             return
@@ -2143,14 +1975,13 @@ class AspirateurApp:
                             self._essais_vide += 1
                         else:
                             self.dernier_seq, self._essais_vide = seq, 0
-                            maintenant = time.monotonic()
-                            if texte and (texte != self.dernier_clip or (maintenant - self.dernier_clip_ts) >= 0.8):
-                                self.dernier_clip, self.dernier_clip_ts = texte, maintenant
-                                ok_src, _ = source_copie_autorisee(texte)
-                                if ok_src:
+                            now = time.monotonic()
+                            if texte and (texte != self.dernier_clip or (now - self.dernier_clip_ts) >= 0.8):
+                                self.dernier_clip, self.dernier_clip_ts = texte, now
+                                if source_copie_autorisee(texte)[0]:
                                     self._traiter_presse_papier(texte)
         except Exception as e:
-            print(f"⚠️ Erreur boucle presse-papier : {e}")
+            print(f"⚠️ Erreur boucle : {e}")
         finally:
             self.root.after(INTERVALLE_MS, self._boucle_clipboard)
 
@@ -2161,13 +1992,11 @@ class AspirateurApp:
                 self.root.after_cancel(self._toast_timer)
             except Exception:
                 pass
-            self._toast_timer = None
         if self._toast_win is not None:
             try:
                 self._toast_win.destroy()
             except Exception:
                 pass
-            self._toast_win = None
         if self.http_server is not None:
             try:
                 self.http_server.server_close()
@@ -2186,4 +2015,3 @@ class AspirateurApp:
 
 if __name__ == "__main__":
     AspirateurApp().lancer()
-

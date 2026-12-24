@@ -16,9 +16,6 @@ fais un resumer de ce quon vient de faire, je vais le donner a lautre ia pour li
 
 
 
-
-
-
 pourquoi ya filtre serieux, ca membrouille, enleve ca et garde juste: ancien = 1
 
 ancien = 1 # artiste fidele serieux (ancien)
@@ -27,6 +24,13 @@ ancien = 2 # tous (ancien + nouveaux)
 
 
 
+
+
+je veux on ajoute ceci
+
+si une_seule_video = 1 alors il peut prendre seulement 1 videos (si je sors et clique sur une autre video , et donne code phrase, alors il ecrase lancien pour remplacer, si je donne pas le code phrase, il necrase pas)
+
+si une_seule_video = 0 alors il peut prendre plusieurs videos comme dhabitude
 
 
 
