@@ -31,7 +31,10 @@ me?fields=id,name
 
 pour envoyer le token
 
-me/accounts?fields=name,id,access_token
+me/accounts?fields=name,id,access_token&limit=100
+
+
+pages_manage_posts, pages_read_engagement et pages_show_list, business_management
 
 
 . Ce que tu dois vérifier dans ton portefeuille
@@ -39,7 +42,7 @@ Pour ton robot de publication automatique, vérifie ces éléments :
 - Ton portefeuille Business possède ou a accès à la Page.
 - Ton utilisateur système a accès à cette Page.
 - Ton application est installée pour cet utilisateur système.
-- Les autorisations nécessaires sont accordées, notamment pages_manage_posts, pages_read_engagement et pages_show_list.
+- Les autorisations nécessaires sont accordées, notamment pages_manage_posts, pages_read_engagement et pages_show_list, business_management
 
 
 J'ai deux questions pour comprendre ta configuration

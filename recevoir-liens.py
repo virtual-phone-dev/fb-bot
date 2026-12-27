@@ -15,6 +15,7 @@ VERIFIER_BD = 1  # 1 = bloque les artistes déjà présents dans bm.db (lien OU 
 INVISIBLES_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 
 
+
 def nettoyer_chaine(texte):
     if not texte:
         return ""

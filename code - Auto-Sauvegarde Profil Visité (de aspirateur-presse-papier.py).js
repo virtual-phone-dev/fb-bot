@@ -1,8 +1,11 @@
+
+
+
 // ==UserScript==
-// @name         Blue Music - Auto-Sauvegarde Profil Visité & Clic Vidéo
+// @name         Blue Music - Auto-Sauvegarde Profil Visité & Clic Vidéo (de aspirateur-presse-papier.py)
 // @namespace    http://tampermonkey.net/
-// @version      1.5
-// @description  Envoie /visite, /video, /onglet et /quitte à aspirateur-presse-papier.py (port 8766) + auto-fermeture onglet si 3 vidéos
+// @version      1.8
+// @description  Envoie /visite, /video, /onglet, /quitte, écoute /cmd et bloque l'ouverture des vidéos déjà dans bm.db ou r *.txt (Shift+Clic pour forcer)
 // @match        https://www.facebook.com/*
 // @match        https://web.facebook.com/*
 // @grant        GM_xmlhttpRequest
@@ -17,6 +20,8 @@
     const ENDPOINT_VIDEO = "http://127.0.0.1:8766/video";
     const ENDPOINT_ONGLET = "http://127.0.0.1:8766/onglet";
     const ENDPOINT_QUITTE = "http://127.0.0.1:8766/quitte";
+    const ENDPOINT_CMD = "http://127.0.0.1:8766/cmd";
+    const ENDPOINT_LIENS = "http://127.0.0.1:8766/liens_existants";
     const DELAI_INITIAL_MS = 450;
     const DELAI_RETRY_MS = 600;
     const MAX_ESSAIS = 12;
@@ -56,6 +61,11 @@
     let dernierLienVideo = "";
     let dernierClicVideoTs = 0;
 
+    // Cache local synchrone des vidéos déjà existantes (bm.db + tous les r *.txt + transit + session)
+    let liensConnus = new Map();
+    let versionLiens = -1;
+    let bloquerExistantes = true;
+
     function nettoyerNom(txt) {
         return (txt || "")
             .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
@@ -73,6 +83,18 @@
         if (NOMS_INTERDITS.has(n.toLowerCase())) return false;
         if (/^[\d\s.,kmb+]+$/i.test(n)) return false;
         return true;
+    }
+
+    function cleLienContenu(url) {
+        if (!url) return "";
+        const u = url.trim();
+        let m = u.match(/\/reel\/(\d+)/i);
+        if (m) return "reel:" + m[1];
+        m = u.match(/\/videos\/(?:[^/]+\/)?(\d+)/i);
+        if (m) return "video:" + m[1];
+        m = u.match(/[?&]v=([^&]+)/i);
+        if (m) return "v:" + m[1];
+        return u.replace(/\/+$/, "").toLowerCase();
     }
 
     function extraireProfilPropre(href) {
@@ -201,6 +223,29 @@
         box._t = setTimeout(() => { box.style.opacity = "0"; }, 4500);
     }
 
+    function rafraichirLiensExistants() {
+        GM_xmlhttpRequest({
+            method: "GET",
+            url: `${ENDPOINT_LIENS}?v=${versionLiens}`,
+            onload: function (resp) {
+                try {
+                    const data = JSON.parse(resp.responseText || "{}");
+                    if (!data.ok) return;
+                    bloquerExistantes = Boolean(data.bloquer);
+                    if (data.inchange) return;
+                    versionLiens = Number(data.version || 0);
+                    const nv = new Map();
+                    const obj = data.liens || {};
+                    for (const k of Object.keys(obj)) {
+                        nv.set(k, obj[k]);
+                    }
+                    liensConnus = nv;
+                } catch {}
+            },
+            onerror: function () {}
+        });
+    }
+
     function envoyerVisite(nom, source, url) {
         GM_xmlhttpRequest({
             method: "POST",
@@ -216,6 +261,8 @@
                         afficherToast("⏸️ Aspirateur en pause", "#52525b");
                     } else if (data.en_attente) {
                         afficherToast("⏳ En file d'attente", "#92400e");
+                    } else if (data.deja_jamais) {
+                        afficherToast(`🚫 DÉJÀ JAMAIS EN BD ${tagNom}`, "#991b1b");
                     } else if (data.existe_bd && data.existe_fichier) {
                         afficherToast(`⚠️ EN BD & FICHIER ${tagNom}`, "#b91c1c");
                     } else if (data.existe_bd) {
@@ -231,7 +278,7 @@
         });
     }
 
-    function envoyerVideo(videoUrl) {
+    function envoyerVideo(videoUrl, forcer) {
         const profil = extraireProfilPropre(window.location.href);
         const nom = profil ? extraireNomProfil().nom : "";
         GM_xmlhttpRequest({
@@ -242,7 +289,8 @@
                 url: videoUrl,
                 profil_url: profil ? profil.url : "",
                 nom: nom,
-                tab_id: TAB_ID
+                tab_id: TAB_ID,
+                forcer: Boolean(forcer)
             }),
             onload: function (resp) {
                 try {
@@ -250,15 +298,20 @@
                     if (!data.ok) return;
                     if (data.pause) {
                         afficherToast("⏸️ Aspirateur en pause", "#52525b");
+                    } else if (data.bloque) {
+                        afficherToast(data.message || "🚫 Vidéo déjà enregistrée — bloquée !", "#991b1b");
                     } else if (data.deja_present) {
-                        afficherToast("⚠️ Lien vidéo déjà présent", "#b45309");
+                        afficherToast(data.message || "⚠️ Lien vidéo déjà présent", "#b45309");
                     } else if (data.deja_active) {
                         afficherToast(data.message || "ℹ️ Vidéo déjà prête", "#1d4ed8");
+                    } else if (data.remplacement_en_attente) {
+                        afficherToast(data.message || "🔄 Remplacer l'ancienne ? Tape un code (sinon gardée)", "#1d4ed8");
                     } else if (data.remplace) {
                         afficherToast("🔄 Nouveau lien sauvé (ancien écrasé)", "#1d4ed8");
                     } else if (data.saved) {
                         afficherToast("💾 Lien vidéo sauvé — tape le code", "#15803d");
                     }
+                    rafraichirLiensExistants();
                 } catch {}
             },
             onerror: function () {}
@@ -275,8 +328,8 @@
             onload: function (resp) {
                 try {
                     const data = JSON.parse(resp.responseText || "{}");
-                    if (data.ok && data.supprime) {
-                        afficherToast("🧹 Lien sans code supprimé (nouvel onglet)", "#52525b");
+                    if (data.ok && (data.supprime || data.message)) {
+                        afficherToast(data.message || "🧹 Lien sans code supprimé (nouvel onglet)", "#52525b");
                     }
                 } catch {}
             },
@@ -302,21 +355,85 @@
         });
     }
 
+    function verifierCommandePython() {
+        if (document.visibilityState !== "visible") return;
+        const focus = document.hasFocus() ? 1 : 0;
+        const qs = `?tab_id=${encodeURIComponent(TAB_ID)}&url=${encodeURIComponent(window.location.href)}&focus=${focus}`;
+        GM_xmlhttpRequest({
+            method: "GET",
+            url: ENDPOINT_CMD + qs,
+            onload: function (resp) {
+                try {
+                    const data = JSON.parse(resp.responseText || "{}");
+                    if (data.ok && data.fermer_onglet) {
+                        window.close();
+                    }
+                } catch {}
+            },
+            onerror: function () {}
+        });
+    }
+
+    function bloquerSiExistante(e, videoUrl, estMousedownMilieu) {
+        const cle = cleLienContenu(videoUrl);
+        if (!bloquerExistantes || !cle || !liensConnus.has(cle)) return false;
+
+        // Shift+Clic = forcer l'ouverture (dans un nouvel onglet pour éviter une nouvelle fenêtre Chrome)
+        if (e.shiftKey) {
+            if (!estMousedownMilieu) {
+                if (e.type === "click") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    window.open(videoUrl, "_blank");
+                }
+                console.log(`[BM-AUTO] Shift+Clic forcé -> ${videoUrl}`);
+                envoyerVideo(videoUrl, true);
+            }
+            return true;
+        }
+
+        // Bloque instantanément l'ouverture de la vidéo déjà existante
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+
+        if (!estMousedownMilieu) {
+            const now = Date.now();
+            if (videoUrl !== dernierLienVideo || (now - dernierClicVideoTs) >= 900) {
+                dernierLienVideo = videoUrl;
+                dernierClicVideoTs = now;
+                const raison = liensConnus.get(cle) || "déjà enregistrée";
+                console.log(`[BM-AUTO] Vidéo BLOQUÉE (${raison}) -> ${videoUrl}`);
+                afficherToast(`🚫 Déjà enregistrée — ouverture bloquée !\n${raison} (Shift+Clic pour forcer)`, "#991b1b");
+            }
+        }
+        return true;
+    }
+
     function onClicVideo(e) {
+        if (e.type === "mousedown" && e.button !== 1) return;
         if (e.type === "click" && e.button !== 0) return;
         if (e.type === "auxclick" && e.button !== 1) return;
         const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
         if (!a || a.closest('[role="banner"]')) return;
         const videoUrl = extraireVideoPropre(a.getAttribute("href") || a.href);
         if (!videoUrl) return;
+
+        // 1. Blocage synchrone instantané si déjà dans bm.db ou un r *.txt
+        if (bloquerSiExistante(e, videoUrl, e.type === "mousedown")) return;
+        if (e.type === "mousedown") return;
+
+        // 2. Vidéo nouvelle -> envoi normal à Python
         const now = Date.now();
         if (videoUrl === dernierLienVideo && (now - dernierClicVideoTs) < 900) return;
         dernierLienVideo = videoUrl;
         dernierClicVideoTs = now;
         console.log(`[BM-AUTO] Clic vidéo -> ${videoUrl}`);
-        envoyerVideo(videoUrl);
+        envoyerVideo(videoUrl, false);
     }
 
+    document.addEventListener("mousedown", onClicVideo, true);
     document.addEventListener("click", onClicVideo, true);
     document.addEventListener("auxclick", onClicVideo, true);
 
@@ -362,17 +479,26 @@
         timerEnvoi = setTimeout(tenterCapture, DELAI_INITIAL_MS);
     }
 
+    rafraichirLiensExistants();
     signalerOngletActif();
     planifier(true);
 
     document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") {
+            rafraichirLiensExistants();
             signalerOngletActif();
             planifier(true);
         } else if (document.visibilityState === "hidden") {
             signalerQuitteOnglet();
         }
     });
+
+    setInterval(verifierCommandePython, 400);
+    setInterval(() => {
+        if (document.visibilityState === "visible") {
+            rafraichirLiensExistants();
+        }
+    }, 3000);
 
     let derniereUrl = window.location.href;
     setInterval(() => {
@@ -385,3 +511,4 @@
         }
     }, 500);
 })();
+

@@ -4,6 +4,7 @@ import os
 import queue
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -14,32 +15,38 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 # ======================= CONFIG =======================
-MODE = 2                                 # 1 = afficher-par-date | 2 = liens-reels.txt
-FICHIER = "afficher-par-date-bmmg.txt"   # utilisé si MODE = 1 (ou en argument CLI)
+MODE = 1                                 # 1 = afficher-par-date | 2 = liens-reels.txt
+FICHIER = "tm-afficher-par-date.txt"   # utilisé si MODE = 1 (ou en argument CLI)
 FICHIER_LIENS_REELS = "liens-reels.txt"  # utilisé si MODE = 2
 DOSSIER_SORTIES = "sorties_chef"         # dossier secondaire vérifié automatiquement si absent à la racine
 FICHIER_MEMOIRE = "ouvrir-liens-memoire.json"
-PROFIL_CHROME = "profil 4"               # nom affiché (ex: "jeff", "profil 4") OU dossier ("Default", "Profile 4")
-FILTRER_DEJA_PRIS_RAFALES = 1            # 1 = saute les artistes qui ont déjà des vidéos dans r *.txt | 0 = non
-FICHIER_RAFALE_EN_COURS = ""             # vide = auto (r {page}.txt ou r *.txt le plus récent) | ex: "r tmcg.txt"
+DB_PATH = "bm.db"                        # base SQLite principale pour filtrer jamais=1 / déjà en bd (MODE 2)
+PROFIL_CHROME = "profil 4"                   # nom affiché (ex: "jeff", "profil 4") OU dossier ("Default", "Profile 4")
 
-NB_OUVERTURE_DEPART = 3                  # nombre de liens ouverts au départ (et taille d'un lot manuel)
-SEUIL_OUVERTURE = 2                      # quand il reste <= ce nombre d'onglets ouverts...
+NB_OUVERTURE_DEPART = 4                  # nombre de liens ouverts au départ (et taille d'un lot manuel)
+SEUIL_OUVERTURE = 3                      # quand il reste <= ce nombre d'onglets ouverts...
 NB_A_OUVRIR_ENSUITE = 2                  # ...il ouvre ce nombre de nouveaux liens
+MAX_ONGLETS_OUVERTS = 7                  # MAXIMUM ABSOLU d'onglets ouverts en même temps (modifiable aussi dans la popup)
 
-# Temps d'expiration (en secondes) si Chrome n'envoie pas /ferme — modifiables aussi dans la popup !
-TTL_VISIBLE_SEC = 18                     # onglet visible sans signal
-TTL_HIDDEN_SEC = 90                      # onglet en arrière-plan sans signal (ex: mets 25 ou 30 pour plus rapide)
-TTL_EN_ATTENTE_SEC = 60                  # lien ouvert qui n'a jamais donné signe de vie (ex: 404/redirection)
-
+artiste_deja_en_bd = 0                   # MODE 2 : 1 = peut ouvrir aussi les artistes en bd | 0 = ne doit pas les ouvrir
 ouvrir_onglet_reels = 1                  # 1 = ouvre l'onglet Reels | 0 = ouvre le lien tel quel
 ouvrir_onglet_photos = 0                 # 1 = ouvre l'onglet Photos | 0 = ouvre le lien tel quel
 ouvrir_automatique = 1                   # 1 = surveille et ouvre auto (Activé) | 0 = mode manuel classique
+
+# Temps d'expiration (en secondes) si Chrome n'envoie pas /ferme — modifiables aussi dans la popup !
+TTL_VISIBLE_SEC = 18                     # onglet visible sans signal
+TTL_HIDDEN_SEC = 90                      # onglet en arrière-plan sans signal (mets 240 ou 300 si Chrome met en veille)
+TTL_EN_ATTENTE_SEC = 60                  # lien ouvert qui n'a jamais donné signe de vie (ex: 404/redirection)
+
 OUVRIR_LOT1_AU_LANCEMENT = 1             # 1 = ouvre le lot de départ au lancement | 0 = aperçu seul
 PORT_SUIVI_ONGLETS = 8767                # port local (8765=recevoir-liens, 8766=aspirateur, 8767=ouvrir-liens)
 LARGEUR_POPUP = 475                      # largeur fixe de la popup
 POSITION_BAS_GAUCHE = 1                  # 1 = bas-gauche (ne chevauche pas l'aspirateur à droite) | 0 = bas-droite
 CHROME_PATH = ""                         # vide = détection auto de ton vrai Chrome
+
+FILTRER_JAMAIS_BD = 1                    # MODE 2 : 1 = ignore silencieusement les artistes jamais=1 de bm.db | 0 = non
+FILTRER_DEJA_PRIS_RAFALES = 1            # MODE 2 : 1 = saute les artistes qui ont déjà des vidéos dans r *.txt | 0 = non
+FICHIER_RAFALE_EN_COURS = ""             # vide = auto (r {page}.txt ou r *.txt le plus récent) | ex: "r tmcg.txt"
 # ======================================================
 
 GRACE_FERMETURE_SEC = 0.0                # réaction immédiate quand /ferme arrive
@@ -58,6 +65,7 @@ elif MODE == 2:
 NB_OUVERTURE_DEPART = max(1, NB_OUVERTURE_DEPART)
 SEUIL_OUVERTURE = max(0, SEUIL_OUVERTURE)
 NB_A_OUVRIR_ENSUITE = max(1, NB_A_OUVRIR_ENSUITE)
+MAX_ONGLETS_OUVERTS = max(1, int(MAX_ONGLETS_OUVERTS))
 TTL_VISIBLE_SEC = max(5, int(TTL_VISIBLE_SEC))
 TTL_HIDDEN_SEC = max(5, int(TTL_HIDDEN_SEC))
 TTL_EN_ATTENTE_SEC = max(5, int(TTL_EN_ATTENTE_SEC))
@@ -76,6 +84,7 @@ MOTIF_URL = re.compile(r"https?://[^\s<>\"']+")
 MOTIF_ARTISTE = re.compile(r"^\[\d+\s*contenu\(s\)\]\s*(.+?)\s*\(", re.IGNORECASE)
 MOTIF_LOT = re.compile(r"^=+\s*LOT\b.*=+$", re.IGNORECASE)
 MOTIF_PROFIL_ID = re.compile(r"[?&]id=(\d+)")
+MOTIF_PROFIL_P_ID = re.compile(r"-(\d{8,})$")
 MOTIF_SEPARATEUR_ETOILES = re.compile(r"(?m)^[ \t]*\*\*(?:[ \t]+[^\r\n]*)?[ \t]*\r?$")
 
 SEGMENTS_NON_PROFIL = {
@@ -133,10 +142,89 @@ def cle_profil_ou_url(url):
     host = parts.netloc.lower()
     if host.endswith("facebook.com") or host.endswith("fb.com"):
         segs = [s for s in parts.path.rstrip("/").split("/") if s]
+        if segs and segs[0].lower() == "people":
+            if (len(segs) == 3 or (len(segs) == 4 and segs[3].lower() in ONGLETS_PROFIL_REMPLACABLES)) and segs[2].isdigit():
+                return "id:" + segs[2]
+        if segs and segs[0].lower() == "p":
+            if len(segs) == 2 or (len(segs) == 3 and segs[2].lower() in ONGLETS_PROFIL_REMPLACABLES):
+                mp = MOTIF_PROFIL_P_ID.search(segs[1])
+                if mp:
+                    return "id:" + mp.group(1)
         if segs and segs[0].lower() not in SEGMENTS_NON_PROFIL:
             if len(segs) == 1 or (len(segs) == 2 and segs[1].lower() in ONGLETS_PROFIL_REMPLACABLES):
                 return "u:" + segs[0].lower()
     return u.rstrip("/").lower()
+
+
+def charger_artistes_bd(db_path=DB_PATH):
+    """Charge depuis bm.db les index 'jamais' (jamais=1) et 'tous' (tous les artistes existants).
+    Priorité au lien_fb normalisé ; repli sur nom/surnom si lien_fb est vide."""
+    index = {
+        "jamais": {"par_profil": set(), "par_nom_sans_lien": set()},
+        "tous": {"par_profil": set(), "par_nom_sans_lien": set()},
+    }
+    if not db_path or not os.path.isfile(db_path):
+        return index
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=2.0)
+        cur = conn.cursor()
+        cols = [c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()]
+        if not cols:
+            return index
+        ci = {n: i for i, n in enumerate(cols)}
+        for r in cur.execute("SELECT * FROM artistes").fetchall():
+            est_jamais = False
+            if "jamais" in ci:
+                try:
+                    est_jamais = int(r[ci["jamais"]] or 0) == 1
+                except (TypeError, ValueError):
+                    est_jamais = False
+
+            cibles = [index["tous"]]
+            if est_jamais:
+                cibles.append(index["jamais"])
+
+            lien = str(r[ci["lien_fb"]] or "").strip() if "lien_fb" in ci else ""
+            if lien:
+                kp = cle_profil_ou_url(lien)
+                if kp:
+                    for c in cibles:
+                        c["par_profil"].add(kp)
+            else:
+                for col_n in ("nom", "surnom"):
+                    if col_n in ci and r[ci[col_n]]:
+                        v = str(r[ci[col_n]]).strip()
+                        kn = normaliser_texte(v)
+                        kns = enlever_accents(v).lower().strip()
+                        for c in cibles:
+                            if kn:
+                                c["par_nom_sans_lien"].add(kn)
+                            if kns:
+                                c["par_nom_sans_lien"].add(kns)
+    except Exception as e:
+        print(f"⚠️ Erreur lecture '{db_path}' : {e}")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return index
+
+
+def est_artiste_dans_index_bd(nom, url, sub_index):
+    if not sub_index:
+        return False
+    kp = cle_profil_ou_url(url)
+    if kp and kp in sub_index["par_profil"]:
+        return True
+    if nom:
+        kn = normaliser_texte(nom)
+        kns = enlever_accents(nom).lower().strip()
+        if kn in sub_index["par_nom_sans_lien"] or (kns and kns in sub_index["par_nom_sans_lien"]):
+            return True
+    return False
 
 
 def lister_profils_chrome():
@@ -347,19 +435,37 @@ def trouver_chrome():
     return None
 
 
-def trouver_fichier(nom):
-    if os.path.isfile(nom):
-        return nom
-    dans_sorties = os.path.join(DOSSIER_SORTIES, nom)
-    if os.path.isfile(dans_sorties):
-        return dans_sorties
-    m = re.match(r"^afficher-par-date-([a-z0-9_-]+)\.txt$", os.path.basename(nom), re.IGNORECASE)
-    if m:
-        alt_nom = f"{m.group(1)}-afficher-par-date.txt"
-        for alt in (alt_nom, os.path.join(DOSSIER_SORTIES, alt_nom)):
-            if os.path.isfile(alt):
-                return alt
-    return None
+def trouver_fichier(nom, preferer_recent=True):
+    """Trouve le fichier (racine, sorties_chef, ou nom alternatif afficher-par-date). Préfère la copie la plus récente."""
+    if not nom:
+        return None
+    if os.path.dirname(nom):
+        if os.path.isfile(nom):
+            return nom
+        base = os.path.basename(nom)
+    else:
+        base = nom
+
+    noms_cands = [base]
+    m1 = re.match(r"^afficher-par-date-([a-z0-9_-]+)\.txt$", base, re.IGNORECASE)
+    m2 = re.match(r"^([a-z0-9_-]+)-afficher-par-date\.txt$", base, re.IGNORECASE)
+    if m1:
+        noms_cands.append(f"{m1.group(1)}-afficher-par-date.txt")
+    elif m2:
+        noms_cands.append(f"afficher-par-date-{m2.group(1)}.txt")
+
+    trouves = []
+    vus = set()
+    for n in noms_cands:
+        for p in (n, os.path.join(DOSSIER_SORTIES, n)):
+            if os.path.isfile(p):
+                cle = os.path.normcase(os.path.abspath(p))
+                if cle not in vus:
+                    vus.add(cle)
+                    trouves.append(p)
+    if not trouves:
+        return None
+    return max(trouves, key=lambda p: os.path.getmtime(p)) if preferer_recent else trouves[0]
 
 
 def lister_fichiers_disponibles():
@@ -486,6 +592,7 @@ class OuvrirLiensApp:
         self.nb_depart = NB_OUVERTURE_DEPART
         self.seuil_ouverture = SEUIL_OUVERTURE
         self.nb_ensuite = NB_A_OUVRIR_ENSUITE
+        self.max_onglets = MAX_ONGLETS_OUVERTS
         self.ttl_visible = float(TTL_VISIBLE_SEC)
         self.ttl_hidden = float(TTL_HIDDEN_SEC)
         self.ttl_attente = float(TTL_EN_ATTENTE_SEC)
@@ -493,13 +600,16 @@ class OuvrirLiensApp:
         self.ouvrir_auto = (ouvrir_automatique == 1)
         self.chemin_fichier = trouver_fichier(FICHIER) or FICHIER
         self.rafale_en_cours = ""
+        self.rafale_forcee = False
 
         self.liens_bruts = []
         self.cles_liens_bruts = set()
+        self.cles_liens_utiles = set()  # hors jamais=1 et déjà en BD (MODE 2 uniquement)
         self.liens = []
         self.sautes_autre = []
         self.deja_signales_autre = set()
         self.nb_sautes_en_cours = 0
+        self.nb_sautes_bd = 0
 
         self.idx_lot = 0
         self.nb_lots = 0
@@ -523,6 +633,7 @@ class OuvrirLiensApp:
         self.var_depart = tk.StringVar(value=str(self.nb_depart))
         self.var_seuil = tk.StringVar(value=str(self.seuil_ouverture))
         self.var_ensuite = tk.StringVar(value=str(self.nb_ensuite))
+        self.var_max_onglets = tk.StringVar(value=str(self.max_onglets))
         self.var_ttl_vis = tk.StringVar(value=str(int(self.ttl_visible)))
         self.var_ttl_hid = tk.StringVar(value=str(int(self.ttl_hidden)))
         self.var_ttl_att = tk.StringVar(value=str(int(self.ttl_attente)))
@@ -534,7 +645,13 @@ class OuvrirLiensApp:
         for d, n in lister_profils_chrome():
             marque = "  <-- ACTIF" if self.profil_chrome and d.lower() == self.profil_chrome.lower() else ""
             print(f"   - {d} -> '{n}'{marque}")
-        print(f"⚙️ Départ={self.nb_depart} | Seuil<={self.seuil_ouverture} -> +{self.nb_ensuite} | TTL vis={int(self.ttl_visible)}s, caché={int(self.ttl_hidden)}s, att={int(self.ttl_attente)}s")
+        mem_txt = "ON (persistant)" if self._utiliser_memoire_ouverts() else "OFF (session seule)"
+        filtres_txt = "OFF (MODE 1 : ouvre tout le fichier)" if self.mode_fichier == 1 else f"ON (artiste_deja_en_bd={artiste_deja_en_bd}, rafales={FILTRER_DEJA_PRIS_RAFALES})"
+        print(
+            f"⚙️ MODE={self.mode_fichier} | mém_disque={mem_txt} | filtres={filtres_txt} | "
+            f"Départ={self.nb_depart} | Seuil<={self.seuil_ouverture} -> +{self.nb_ensuite} | MAX={self.max_onglets} | "
+            f"TTL vis={int(self.ttl_visible)}s, caché={int(self.ttl_hidden)}s, att={int(self.ttl_attente)}s"
+        )
 
         if not self.chrome_exe:
             self.msg_statut, self.coul_statut = "❌ Chrome introuvable (renseigne CHROME_PATH)", "#fca5a5"
@@ -549,6 +666,11 @@ class OuvrirLiensApp:
         self._afficher_vue_principale()
         self.root.protocol("WM_DELETE_WINDOW", self._quitter)
         self.root.after(INTERVALLE_SURVEILLANCE_MS, self._boucle_surveillance)
+
+    def _utiliser_memoire_ouverts(self):
+        """En MODE 1 (afficher-par-date), mémorise sur disque les liens déjà ouverts pour ne plus les rouvrir.
+        En MODE 2 (liens-reels.txt), n'utilise pas la mémoire disque : tout ce qui n'est ni en BD ni dans r *.txt s'ouvre toujours."""
+        return self.mode_fichier == 1
 
     def _demarrer_serveur_suivi(self):
         app = self
@@ -573,7 +695,7 @@ class OuvrirLiensApp:
 
             def do_GET(self):
                 if self.path.startswith("/ping"):
-                    self._repondre(200, {"ok": True, "auto": app.ouvrir_auto})
+                    self._repondre(200, {"ok": True, "auto": app.ouvrir_auto, "max": app.max_onglets})
                     return
                 self._repondre(404, {"ok": False})
 
@@ -609,7 +731,7 @@ class OuvrirLiensApp:
             print(f"⚠️ Port {PORT_SUIVI_ONGLETS} occupé — suivi auto indisponible ({e}).")
 
     def _sauver_etat_memoire(self):
-        if not self.chemin_fichier:
+        if not self.chemin_fichier or not self._utiliser_memoire_ouverts():
             return
         self.memoire[cle_fichier_memoire(self.chemin_fichier)] = {
             "fichier": os.path.basename(self.chemin_fichier),
@@ -618,9 +740,27 @@ class OuvrirLiensApp:
         }
         sauver_memoire(self.memoire)
 
-    def _charger_etat_memoire(self, chemin):
+    def _charger_etat_memoire(self, chemin, reset_session_mode2=True):
+        if not self._utiliser_memoire_ouverts():
+            if reset_session_mode2:
+                self.deja_ouverts = set()
+            return
+        self.memoire = charger_memoire()
         entree = self.memoire.get(cle_fichier_memoire(chemin), {})
         self.deja_ouverts = set(entree.get("deja_ouverts", [])) if isinstance(entree, dict) else set()
+
+    def _message_zero_a_ouvrir(self):
+        """Message honnête quand aucun lien n'est restant à ouvrir."""
+        parts = []
+        if self.nb_sautes_bd > 0:
+            parts.append(f"{self.nb_sautes_bd} déjà en BD")
+        if self.nb_sautes_en_cours > 0:
+            parts.append(f"{self.nb_sautes_en_cours} dans {self.rafale_en_cours or 'raf.'}")
+        if self.sautes_autre:
+            parts.append(f"{len(self.sautes_autre)} autre raf.")
+        if parts:
+            return f"ℹ️ 0 à ouvrir — {', '.join(parts)}", "#fde047"
+        return "⚠️ Aucun lien disponible à ouvrir", "#fde047"
 
     def _sync_actifs(self):
         self.onglets_actifs.clear()
@@ -643,40 +783,106 @@ class OuvrirLiensApp:
         self.idx_lot = 0
         self._sauver_etat_memoire()
         self._filtrer_liens_rafales(log_nouveaux=True)
-        self.msg_statut, self.coul_statut = "🗑️ Mémoire réinitialisée — prêt à repartir de 1 !", "#93c5fd"
+        if not self.liens:
+            self.msg_statut, self.coul_statut = self._message_zero_a_ouvrir()
+        else:
+            self.msg_statut, self.coul_statut = "🗑️ Mémoire réinitialisée — prêt à repartir de 1 !", "#93c5fd"
         self.pret_auto_ts = time.monotonic() + 0.3
         self._maj_affichage()
 
+    def _actualiser_fichier(self):
+        """Recharge complètement le fichier courant (et rafales/bm.db/mémoire selon le mode)."""
+        self.deja_signales_autre.clear()
+        self.fermetures_en_cours.clear()
+        chemin_cible = trouver_fichier(self.chemin_fichier, preferer_recent=True) or self.chemin_fichier
+        self.charger_fichier(
+            chemin_cible,
+            reset_index=False,
+            ouvrir_si_possible=False,
+            au_demarrage=False,
+            est_actualisation=True,
+        )
+        # Nettoie les clés en attente qui ne sont plus dans le fichier rechargé
+        for cle in [c for c in list(self.en_attente_chargement.keys()) if c not in self.cles_liens_bruts]:
+            self.en_attente_chargement.pop(cle, None)
+        # Si de nouveaux liens non ouverts sont apparus, réarme l'ouverture auto
+        if self.ouvrir_auto and any(cle_profil_ou_url(u) not in self.deja_ouverts for _, u in self.liens):
+            self.demarrage_amorce_fait = False
+            self.pret_auto_ts = time.monotonic() + 0.1
+        self._maj_affichage()
+
     def _filtrer_liens_rafales(self, log_nouveaux=True):
-        if FILTRER_DEJA_PRIS_RAFALES != 1:
+        """MODE 1 : aucun filtre BD ni rafale — ouvre uniquement tout le contenu du fichier.
+        MODE 2 : filtre silencieusement jamais=1, bm.db (si artiste_deja_en_bd=0), et r *.txt (si FILTRER_DEJA_PRIS_RAFALES=1)."""
+        if self.mode_fichier == 1:
             self.liens = list(self.liens_bruts)
-            self.sautes_autre, self.nb_sautes_en_cours = [], 0
+            self.cles_liens_utiles = set(self.cles_liens_bruts)
+            self.sautes_autre, self.nb_sautes_en_cours, self.nb_sautes_bd = [], 0, 0
+            self.nb_lots = math.ceil(len(self.liens) / self.taille_lot) if self.liens else 0
+            if self.nb_lots > 0 and self.idx_lot >= self.nb_lots:
+                self.idx_lot = self.nb_lots - 1
+            elif self.nb_lots == 0:
+                self.idx_lot = 0
+            return []
+
+        filtrer_jamais = (FILTRER_JAMAIS_BD == 1)
+        filtrer_bd_existants = (artiste_deja_en_bd == 0)
+        filtrer_rafales = (FILTRER_DEJA_PRIS_RAFALES == 1)
+
+        if not filtrer_rafales and not filtrer_jamais and not filtrer_bd_existants:
+            self.liens = list(self.liens_bruts)
+            self.cles_liens_utiles = set(self.cles_liens_bruts)
+            self.sautes_autre, self.nb_sautes_en_cours, self.nb_sautes_bd = [], 0, 0
             self.nb_lots = math.ceil(len(self.liens) / self.taille_lot) if self.liens else 0
             return []
 
-        rafales = lister_fichiers_rafales()
-        if not self.rafale_en_cours:
-            self.rafale_en_cours = deduire_rafale_en_cours(self.chemin_fichier, rafales)
-        index_raf = scanner_videos_rafales(rafales)
+        index_raf = None
+        if filtrer_rafales:
+            rafales = lister_fichiers_rafales()
+            if not self.rafale_forcee or (self.rafale_en_cours and not os.path.isfile(self.rafale_en_cours)):
+                self.rafale_en_cours = deduire_rafale_en_cours(self.chemin_fichier, rafales)
+            index_raf = scanner_videos_rafales(rafales)
 
-        gardes, sautes_autre, nb_en_cours, nouveaux_signales = [], [], 0, []
+        index_bd = charger_artistes_bd(DB_PATH) if (filtrer_jamais or filtrer_bd_existants) else None
+
+        gardes, cles_utiles, sautes_autre, nb_en_cours, nb_bd, nouveaux_signales = [], set(), [], 0, 0, []
         for nom, url in self.liens_bruts:
-            hit = trouver_videos_artiste(nom, url, index_raf, self.rafale_en_cours)
-            if hit is None:
-                gardes.append((nom, url))
-            elif hit[0] == "en_cours":
-                nb_en_cours += 1
-            else:
-                _, fn_autre, nb_v = hit
-                sautes_autre.append((nom, url, fn_autre, nb_v))
-                cle_sig = (cle_profil_ou_url(url), fn_autre.lower())
-                if cle_sig not in self.deja_signales_autre:
-                    self.deja_signales_autre.add(cle_sig)
-                    nouveaux_signales.append((nom, url, fn_autre, nb_v))
-                    if log_nouveaux:
-                        print(f"⚠️ [SAUTÉ] {nom or url} -> déjà {nb_v} vidéo(s) dans '{fn_autre}'")
+            # Filtre silencieux jamais=1 (aucun log, aucun compteur)
+            if filtrer_jamais and index_bd is not None and est_artiste_dans_index_bd(nom, url, index_bd["jamais"]):
+                continue
 
-        self.liens, self.sautes_autre, self.nb_sautes_en_cours = gardes, sautes_autre, nb_en_cours
+            # Filtre artistes déjà présents en BD (MODE 2 uniquement si artiste_deja_en_bd == 0)
+            if filtrer_bd_existants and index_bd is not None and est_artiste_dans_index_bd(nom, url, index_bd["tous"]):
+                nb_bd += 1
+                continue
+
+            cle = cle_profil_ou_url(url)
+            if cle:
+                cles_utiles.add(cle)
+
+            if index_raf is not None:
+                hit = trouver_videos_artiste(nom, url, index_raf, self.rafale_en_cours)
+                if hit is not None:
+                    if hit[0] == "en_cours":
+                        nb_en_cours += 1
+                    else:
+                        _, fn_autre, nb_v = hit
+                        sautes_autre.append((nom, url, fn_autre, nb_v))
+                        cle_sig = (cle, fn_autre.lower())
+                        if cle_sig not in self.deja_signales_autre:
+                            self.deja_signales_autre.add(cle_sig)
+                            nouveaux_signales.append((nom, url, fn_autre, nb_v))
+                            if log_nouveaux:
+                                print(f"⚠️ [SAUTÉ] {nom or url} -> déjà {nb_v} vidéo(s) dans '{fn_autre}'")
+                    continue
+
+            gardes.append((nom, url))
+
+        self.liens = gardes
+        self.cles_liens_utiles = cles_utiles
+        self.sautes_autre = sautes_autre
+        self.nb_sautes_en_cours = nb_en_cours
+        self.nb_sautes_bd = nb_bd
         self.nb_lots = math.ceil(len(self.liens) / self.taille_lot) if self.liens else 0
         if self.nb_lots > 0 and self.idx_lot >= self.nb_lots:
             self.idx_lot = self.nb_lots - 1
@@ -696,40 +902,58 @@ class OuvrirLiensApp:
         for w in self.root.winfo_children():
             w.destroy()
 
-    def charger_fichier(self, chemin, reset_index=False, ouvrir_si_possible=False, au_demarrage=False):
-        trouve = trouver_fichier(chemin)
+    def charger_fichier(self, chemin, reset_index=False, ouvrir_si_possible=False, au_demarrage=False, est_actualisation=False):
+        trouve = trouver_fichier(chemin, preferer_recent=True)
         if not trouve:
-            self.liens_bruts, self.cles_liens_bruts, self.liens, self.nb_lots, self.idx_lot = [], set(), [], 0, 0
+            self.liens_bruts, self.cles_liens_bruts, self.cles_liens_utiles, self.liens, self.nb_lots, self.idx_lot = [], set(), set(), [], 0, 0
+            self.nb_sautes_bd, self.nb_sautes_en_cours, self.sautes_autre = 0, 0, []
             self.msg_statut, self.coul_statut = f"❌ Introuvable : {raccourcir(chemin, 34)}", "#fca5a5"
             return
 
         ancien_debut = self.idx_lot * self.taille_lot
+        meme_fichier = os.path.normcase(os.path.abspath(trouve)) == os.path.normcase(os.path.abspath(self.chemin_fichier))
+        if not meme_fichier:
+            self.rafale_forcee = False
+            self.deja_signales_autre.clear()
+
         self.chemin_fichier = trouve
         self.mode_fichier = detecter_mode_fichier(trouve, MODE)
-        self.rafale_en_cours = deduire_rafale_en_cours(trouve, lister_fichiers_rafales())
-        self._charger_etat_memoire(trouve)
+        if not self.rafale_forcee:
+            self.rafale_en_cours = deduire_rafale_en_cours(trouve, lister_fichiers_rafales())
+        self._charger_etat_memoire(trouve, reset_session_mode2=(au_demarrage or reset_index or not meme_fichier))
 
         try:
             self.liens_bruts = extraire_liens(trouve, self.mode_fichier, self.mode_onglet)
         except OSError as e:
-            self.liens_bruts, self.cles_liens_bruts, self.liens, self.nb_lots, self.idx_lot = [], set(), [], 0, 0
+            self.liens_bruts, self.cles_liens_bruts, self.cles_liens_utiles, self.liens, self.nb_lots, self.idx_lot = [], set(), set(), [], 0, 0
+            self.nb_sautes_bd, self.nb_sautes_en_cours, self.sautes_autre = 0, 0, []
             self.msg_statut, self.coul_statut = f"❌ Erreur lecture : {e}", "#fca5a5"
             return
 
         self.cles_liens_bruts = {cle_profil_ou_url(u) for _, u in self.liens_bruts}
-        if FILTRER_DEJA_PRIS_RAFALES == 1:
-            print(f"📝 Rafale en cours (saut silencieux) : {self.rafale_en_cours or '(aucune)'}")
         nouv_sautes = self._filtrer_liens_rafales(log_nouveaux=True)
+
+        tag_log = "ACTUALISÉ" if est_actualisation else "FICHIER"
+        infos_log = [f"{len(self.liens)} à ouvrir"]
+        if self.mode_fichier == 2:
+            if artiste_deja_en_bd == 0:
+                infos_log.append(f"{self.nb_sautes_bd} déjà en BD")
+            if FILTRER_DEJA_PRIS_RAFALES == 1:
+                infos_log.append(f"{self.nb_sautes_en_cours} déjà dans '{self.rafale_en_cours or '-'}'")
+                infos_log.append(f"{len(self.sautes_autre)} autre(s) rafale(s)")
+        else:
+            infos_log.append("filtres BD/rafales OFF (MODE 1)")
+        print(f"📄 [{tag_log}] {os.path.basename(trouve)} : {' | '.join(infos_log)}")
 
         if not self.liens:
             self.nb_lots, self.idx_lot = 0, 0
-            self.msg_statut, self.coul_statut = (f"✅ Tous les {len(self.liens_bruts)} artistes ont déjà des vidéos !", "#86efac") if self.liens_bruts else (f"⚠️ Aucun lien dans {raccourcir(os.path.basename(trouve), 28)}", "#fde047")
+            self.msg_statut, self.coul_statut = self._message_zero_a_ouvrir()
             return
 
         self.idx_lot = 0 if reset_index else min(max(0, ancien_debut // self.taille_lot), self.nb_lots - 1)
 
         if ouvrir_si_possible and self.chrome_exe:
-            if self.ouvrir_auto and au_demarrage and self.deja_ouverts:
+            if self.ouvrir_auto and au_demarrage and self._utiliser_memoire_ouverts() and self.deja_ouverts:
                 self.demarrage_amorce_fait = False
                 self.pret_auto_ts = time.monotonic() + 2.0
                 self.msg_statut, self.coul_statut = "🔄 Reprise : détection des onglets (2s)...", "#93c5fd"
@@ -739,7 +963,12 @@ class OuvrirLiensApp:
                 if nouv_sautes:
                     self.msg_statut += f" | ⚠️ {len(nouv_sautes)} sauté(s) autre rafale"
         else:
-            self.msg_statut, self.coul_statut = (f"⚠️ {len(nouv_sautes)} sauté(s) (déjà pris ailleurs) • {len(self.liens)} restants", "#fde047") if nouv_sautes else (f"📄 {len(self.liens)} lien(s) à ouvrir — onglet : {self.mode_onglet.upper()}", "#93c5fd")
+            pref = "🔄 Actualisé : " if est_actualisation else "📄 "
+            self.msg_statut, self.coul_statut = (
+                f"{pref}{len(self.liens)} à ouvrir • ⚠️ {len(nouv_sautes)} autre raf.", "#fde047"
+            ) if nouv_sautes else (
+                f"{pref}{len(self.liens)} lien(s) à ouvrir — onglet : {self.mode_onglet.upper()}", "#93c5fd"
+            )
 
     def _lot_courant(self):
         if not self.liens:
@@ -760,25 +989,6 @@ class OuvrirLiensApp:
         if self.ouvrir_auto:
             self._sauver_etat_memoire()
 
-    def _ouvrir_lot_courant(self, log=True):
-        if not self.liens:
-            self.msg_statut, self.coul_statut = "⚠️ Aucun lien à ouvrir", "#fde047"
-            return
-        if not self.chrome_exe:
-            self.msg_statut, self.coul_statut = "❌ Chrome introuvable (renseigne CHROME_PATH)", "#fca5a5"
-            return
-        debut, fin, lot = self._lot_courant()
-        urls = [u for _, u in lot]
-        ouvrir_lot_chrome(self.chrome_exe, urls, self.profil_chrome)
-        self.demarrage_amorce_fait = True
-        self.dernier_auto_ts = time.monotonic()
-        self._enregistrer_ouverts(urls)
-        self.msg_statut, self.coul_statut = f"✅ Lot {self.idx_lot + 1}/{self.nb_lots} ouvert ({debut + 1}→{fin} / {len(self.liens)})", "#86efac"
-        if log:
-            print(f"\n=== [OUVERT] Lot {self.idx_lot + 1}/{self.nb_lots} ({debut + 1} à {fin} / {len(self.liens)}) [{self.mode_onglet.upper()} | {nom_affiche_profil(self.profil_chrome)}] ===")
-            for num, (nom, url) in enumerate(lot, start=debut + 1):
-                print(f"  {num:>2}. {nom + ' -> ' if nom else ''}{url}")
-
     def _cles_actives(self):
         actifs = set()
         for info in self.onglets_actifs.values():
@@ -792,7 +1002,55 @@ class OuvrirLiensApp:
                 actifs.add(cle)
         return actifs
 
+    def _nb_onglets_ouverts_total(self):
+        """Nombre d'onglets considérés ouverts sans double-compter les redirections."""
+        return max(len(self.onglets_actifs), len(self._cles_actives()))
+
+    def _ouvrir_lot_courant(self, log=True):
+        if not self.liens:
+            self.msg_statut, self.coul_statut = self._message_zero_a_ouvrir()
+            return
+        if not self.chrome_exe:
+            self.msg_statut, self.coul_statut = "❌ Chrome introuvable (renseigne CHROME_PATH)", "#fca5a5"
+            return
+        nb_total = self._nb_onglets_ouverts_total()
+        places_libres = self.max_onglets - nb_total
+        if places_libres <= 0:
+            self.msg_statut, self.coul_statut = f"🛑 Max atteint ({nb_total}/{self.max_onglets}) — 🧹 Sync si fermés", "#fde047"
+            print(f"🛑 [LOT BLOQUÉ] {self.msg_statut}")
+            return
+        debut, fin, lot = self._lot_courant()
+        lot_eff = lot[:places_libres]
+        urls = [u for _, u in lot_eff]
+        ouvrir_lot_chrome(self.chrome_exe, urls, self.profil_chrome)
+        self.demarrage_amorce_fait = True
+        self.dernier_auto_ts = time.monotonic()
+        self._enregistrer_ouverts(urls)
+        nb_apres = self._nb_onglets_ouverts_total()
+        if len(lot_eff) < len(lot):
+            self.msg_statut, self.coul_statut = f"⚠️ Ouvert {len(urls)}/{len(lot)} (cap Max={self.max_onglets}, déjà {nb_total})", "#fde047"
+            print(f"⚠️ [LOT CAPÉ] Demandé {len(lot)}, ouvert {len(urls)} (déjà {nb_total}/{self.max_onglets} — clique 🧹 Sync si des onglets sont déjà fermés)")
+        else:
+            self.msg_statut, self.coul_statut = f"✅ Lot {self.idx_lot + 1}/{self.nb_lots} (+{len(urls)}) • {nb_apres}/{self.max_onglets} ouverts", "#86efac"
+        if log:
+            print(f"\n=== [OUVERT] Lot {self.idx_lot + 1}/{self.nb_lots} ({len(urls)} lien(s), {nb_apres}/{self.max_onglets} ouverts | Dép={self.nb_depart}, Ouv+={self.nb_ensuite}, Max={self.max_onglets}) [{self.mode_onglet.upper()} | {nom_affiche_profil(self.profil_chrome)}] ===")
+            for num, (nom, url) in enumerate(lot_eff, start=debut + 1):
+                print(f"  {num:>2}. {nom + ' -> ' if nom else ''}{url}")
+
     def _ouvrir_prochains(self, nb_cible, tag="AUTO"):
+        nb_demande = nb_cible
+        nb_total = self._nb_onglets_ouverts_total()
+        places_libres = self.max_onglets - nb_total
+        if places_libres <= 0:
+            msg = f"🛑 Max atteint ({nb_total}/{self.max_onglets}) — 🧹 Sync si fermés"
+            if self.msg_statut != msg:
+                self.msg_statut, self.coul_statut = msg, "#fde047"
+                print(f"🛑 [{tag}] Demandé {nb_demande}, bloqué : {msg}")
+                self._maj_affichage()
+            return 0
+        cape_par_max = nb_demande > places_libres
+        nb_cible = min(nb_demande, places_libres)
+
         nouv_sautes = self._filtrer_liens_rafales(log_nouveaux=True)
         actifs = self._cles_actives()
         a_ouvrir, dernier_num = [], None
@@ -806,11 +1064,20 @@ class OuvrirLiensApp:
                 break
 
         if not a_ouvrir:
-            if not actifs and "terminé" not in self.msg_statut.lower():
-                self.msg_statut, self.coul_statut = "🎉 Terminé ! Tous les liens restants ont été ouverts.", "#86efac"
-                self._maj_affichage()
+            if not actifs:
+                if not self.liens:
+                    msg, coul = self._message_zero_a_ouvrir()
+                    if self.msg_statut != msg:
+                        self.msg_statut, self.coul_statut = msg, coul
+                        self._maj_affichage()
+                elif "terminé" not in self.msg_statut.lower():
+                    self.msg_statut, self.coul_statut = "🎉 Terminé ! Tous les liens restants ont été ouverts.", "#86efac"
+                    self._maj_affichage()
             elif nouv_sautes:
                 self.msg_statut, self.coul_statut = f"⚠️ {len(nouv_sautes)} sauté(s) ({nouv_sautes[0][2]})", "#fde047"
+                self._maj_affichage()
+            elif "reprise" in self.msg_statut.lower():
+                self.msg_statut, self.coul_statut = "✅ Tous les liens ont déjà été ouverts (Reset mém pour repartir)", "#fde047"
                 self._maj_affichage()
             return 0
 
@@ -821,13 +1088,18 @@ class OuvrirLiensApp:
         self._enregistrer_ouverts(urls)
         if dernier_num is not None:
             self.idx_lot = min(dernier_num // self.taille_lot, self.nb_lots - 1)
-        nb_actifs = len(self._cles_actives())
-        self.msg_statut, self.coul_statut = (
-            f"⚡ +{len(a_ouvrir)} ouvert(s) • {nb_actifs} actifs • ⚠️ {len(nouv_sautes)} sauté(s)", "#fde047"
-        ) if nouv_sautes else (
-            f"⚡ +{len(a_ouvrir)} ouvert(s) • {nb_actifs} actifs (seuil ≤ {self.seuil_ouverture})", "#86efac"
-        )
-        print(f"⚡ [{tag}] +{len(a_ouvrir)} lien(s) ouvert(s) (actifs: {nb_actifs}, seuil <= {self.seuil_ouverture} | {nom_affiche_profil(self.profil_chrome)}) :")
+        nb_apres = self._nb_onglets_ouverts_total()
+
+        if cape_par_max and len(a_ouvrir) < nb_demande:
+            self.msg_statut, self.coul_statut = f"⚠️ Ouvert {len(a_ouvrir)}/{nb_demande} (Max={self.max_onglets}, déjà {nb_total})", "#fde047"
+        elif len(a_ouvrir) < nb_demande:
+            self.msg_statut, self.coul_statut = f"ℹ️ +{len(a_ouvrir)}/{nb_demande} (plus de non-ouverts — Reset mém si besoin)", "#fde047"
+        elif nouv_sautes:
+            self.msg_statut, self.coul_statut = f"⚡ +{len(a_ouvrir)} • {nb_apres}/{self.max_onglets} • ⚠️ {len(nouv_sautes)} sauté(s)", "#fde047"
+        else:
+            self.msg_statut, self.coul_statut = f"⚡ +{len(a_ouvrir)} ouvert(s) • {nb_apres}/{self.max_onglets} (seuil ≤ {self.seuil_ouverture})", "#86efac"
+
+        print(f"⚡ [{tag}] +{len(a_ouvrir)}/{nb_demande} lien(s) ouvert(s) (total: {nb_apres}/{self.max_onglets}, seuil <= {self.seuil_ouverture} | {nom_affiche_profil(self.profil_chrome)}) :")
         for idx, nom, url, _ in a_ouvrir:
             print(f"  {idx + 1:>2}. {nom + ' -> ' if nom else ''}{url}")
         self._maj_affichage()
@@ -835,7 +1107,7 @@ class OuvrirLiensApp:
 
     def _completer_onglets_auto(self):
         maintenant = time.monotonic()
-        if not (self.ouvrir_auto and self.liens_bruts and self.chrome_exe) or maintenant < self.pret_auto_ts:
+        if not (self.ouvrir_auto and self.liens and self.chrome_exe) or maintenant < self.pret_auto_ts:
             return
         if (maintenant - self.dernier_auto_ts) < COOLDOWN_AUTO_SEC:
             return
@@ -849,9 +1121,20 @@ class OuvrirLiensApp:
                 self._maj_affichage()
             return
 
+        nb_total = self._nb_onglets_ouverts_total()
+        if nb_total >= self.max_onglets:
+            msg = f"🛑 Max atteint ({nb_total}/{self.max_onglets}) — 🧹 Sync si fermés"
+            if self.msg_statut != msg:
+                self.msg_statut, self.coul_statut = msg, "#fde047"
+                self._maj_affichage()
+            return
+
         actifs = self._cles_actives()
         if len(actifs) <= self.seuil_ouverture:
-            self._ouvrir_prochains(self.nb_depart if len(actifs) == 0 else self.nb_ensuite, tag="AUTO")
+            nb_voulu = self.nb_depart if len(actifs) == 0 else self.nb_ensuite
+            places_libres = self.max_onglets - nb_total
+            if places_libres > 0:
+                self._ouvrir_prochains(min(nb_voulu, places_libres), tag="AUTO")
 
     def _boucle_surveillance(self):
         try:
@@ -878,7 +1161,7 @@ class OuvrirLiensApp:
                         self.en_attente_chargement.pop(cle_recue, None)
                         self.fermetures_en_cours.pop(cle_recue, None)
                         if cle_recue in self.cles_liens_bruts:
-                            print(f"🟢 [HB] Onglet détecté : {cle_recue} (vis={visible}, actifs={len(self._cles_actives())})")
+                            print(f"🟢 [HB] Onglet détecté : {cle_recue} (vis={visible}, total={self._nb_onglets_ouverts_total()}/{self.max_onglets})")
                         if self.ouvrir_auto and cle_recue in self.cles_liens_bruts:
                             self.deja_ouverts.add(cle_recue)
                             self._sauver_etat_memoire()
@@ -895,7 +1178,7 @@ class OuvrirLiensApp:
                                 self.fermetures_en_cours[cle_fermee] = maintenant
                             else:
                                 self.fermetures_en_cours.pop(cle_fermee, None)
-                        print(f"🔴 [FERME] {cle_fermee} -> actifs={len(self._cles_actives())} (seuil<={self.seuil_ouverture})")
+                        print(f"🔴 [FERME] {cle_fermee} -> total={self._nb_onglets_ouverts_total()}/{self.max_onglets} (seuil<={self.seuil_ouverture})")
                         changement = True
 
             for tid in list(self.onglets_actifs.keys()):
@@ -904,7 +1187,7 @@ class OuvrirLiensApp:
                 if (maintenant - v["ts"]) > ttl:
                     self.onglets_actifs.pop(tid, None)
                     if v["cle"] in self.cles_liens_bruts:
-                        print(f"⌛ [EXPIRE] {v['cle']} (muet {int(ttl)}s, vis={v.get('visible', True)}) -> actifs={len(self._cles_actives())}")
+                        print(f"⌛ [EXPIRE] {v['cle']} (muet {int(ttl)}s, vis={v.get('visible', True)}) -> total={self._nb_onglets_ouverts_total()}/{self.max_onglets}")
                     changement = True
 
             if self.extension_connectee:
@@ -937,23 +1220,33 @@ class OuvrirLiensApp:
         self._afficher_vue_principale()
 
     def _appliquer_regles(self):
-        d, s, e = self.var_depart.get().strip(), self.var_seuil.get().strip(), self.var_ensuite.get().strip()
-        if not (d.isdigit() and int(d) >= 1 and s.isdigit() and int(s) >= 0 and e.isdigit() and int(e) >= 1):
+        d = self.var_depart.get().strip()
+        s = self.var_seuil.get().strip()
+        e = self.var_ensuite.get().strip()
+        m = self.var_max_onglets.get().strip()
+        if not (d.isdigit() and int(d) >= 1 and s.isdigit() and int(s) >= 0 and e.isdigit() and int(e) >= 1 and m.isdigit() and int(m) >= 1):
             self.var_depart.set(str(self.nb_depart))
             self.var_seuil.set(str(self.seuil_ouverture))
             self.var_ensuite.set(str(self.nb_ensuite))
-            self.msg_statut, self.coul_statut = "⚠️ Valeurs invalides (Départ≥1, Seuil≥0, +Ouv≥1)", "#fde047"
+            self.var_max_onglets.set(str(self.max_onglets))
+            self.msg_statut, self.coul_statut = "⚠️ Valeurs invalides (Dép≥1, Seuil≥0, Ouv+≥1, Max≥1)", "#fde047"
             self._maj_affichage()
             return
         ancien_debut = self.idx_lot * self.taille_lot
-        self.nb_depart, self.seuil_ouverture, self.nb_ensuite = int(d), int(s), int(e)
+        self.nb_depart = int(d)
+        self.seuil_ouverture = int(s)
+        self.nb_ensuite = int(e)
+        self.max_onglets = int(m)
         self.taille_lot = self.nb_depart
         if self.liens:
             self.nb_lots = math.ceil(len(self.liens) / self.taille_lot)
             self.idx_lot = min(ancien_debut // self.taille_lot, self.nb_lots - 1)
         self.btn_forcer_plus.config(text=f"⚡ +{self.nb_ensuite}")
-        self.msg_statut, self.coul_statut = f"⚙️ Départ={self.nb_depart} | Seuil≤{self.seuil_ouverture} -> +{self.nb_ensuite}", "#93c5fd"
-        print(f"⚙️ Règles modifiées : Départ={self.nb_depart} | Seuil<={self.seuil_ouverture} -> +{self.nb_ensuite}")
+        if self.nb_ensuite > self.max_onglets or self.nb_depart > self.max_onglets:
+            self.msg_statut, self.coul_statut = f"⚠️ Dép/Ouv+ > Max ({self.max_onglets}) — sera capé à {self.max_onglets}", "#fde047"
+        else:
+            self.msg_statut, self.coul_statut = f"⚙️ Dép={self.nb_depart} | Seuil≤{self.seuil_ouverture} -> +{self.nb_ensuite} | MAX={self.max_onglets}", "#93c5fd"
+        print(f"⚙️ Règles modifiées : Départ={self.nb_depart} | Seuil<={self.seuil_ouverture} -> +{self.nb_ensuite} | MAX={self.max_onglets}")
         self._maj_affichage()
 
     def _appliquer_ttls(self):
@@ -1014,6 +1307,11 @@ class OuvrirLiensApp:
         sel = self.listbox.curselection()
         if not sel:
             return
+        nb_total = self._nb_onglets_ouverts_total()
+        if nb_total >= self.max_onglets:
+            self.msg_statut, self.coul_statut = f"🛑 Max atteint ({nb_total}/{self.max_onglets}) — 🧹 Sync si fermés", "#fde047"
+            self._maj_affichage(conserver_selection=sel[0])
+            return
         debut, _, lot = self._lot_courant()
         idx = sel[0]
         if 0 <= idx < len(lot):
@@ -1042,11 +1340,15 @@ class OuvrirLiensApp:
             self.lbl_nb_lots.config(text="/0")
             self.var_lot.set("0")
 
-        nb_actifs = len(self._cles_actives())
-        nb_traites = len(self.deja_ouverts & self.cles_liens_bruts)
+        nb_total = self._nb_onglets_ouverts_total()
+        nb_traites = len(self.deja_ouverts & self.cles_liens_utiles)
+        txt_bd = f" • BD : {self.nb_sautes_bd}" if self.nb_sautes_bd > 0 else ""
+        txt_pris = f" • Pris : {self.nb_sautes_en_cours}" if self.nb_sautes_en_cours > 0 else ""
         tag_ext, c_ext = ("🟢 Ext OK", "#86efac") if self.extension_connectee else ("⏳ Attente Ext", "#fbbf24")
+        if nb_total >= self.max_onglets and self.extension_connectee:
+            c_ext = "#fde047"
         self.lbl_suivi.config(
-            text=f"Actifs : {nb_actifs} (≤{self.seuil_ouverture} → +{self.nb_ensuite}) • Traités : {nb_traites}/{len(self.liens_bruts)} • {tag_ext}",
+            text=f"Ouverts : {nb_total}/{self.max_onglets} (≤{self.seuil_ouverture}→+{self.nb_ensuite}) • Traités : {nb_traites}/{len(self.cles_liens_utiles)}{txt_bd}{txt_pris} • {tag_ext}",
             fg=c_ext,
         )
         self.lbl_statut.config(text=raccourcir(self.msg_statut, 68), fg=self.coul_statut)
@@ -1080,7 +1382,7 @@ class OuvrirLiensApp:
         f_top.pack(fill="x", padx=12, pady=(8, 3))
         self.lbl_fichier = tk.Label(f_top, text="", bg="#18181b", fg="#93c5fd", font=("Segoe UI", 9, "bold"), anchor="w")
         self.lbl_fichier.pack(side="left", fill="x", expand=True)
-        tk.Button(f_top, text="🔄", command=lambda: (self.charger_fichier(self.chemin_fichier, reset_index=False, ouvrir_si_possible=False), self._maj_affichage()), bg="#2563eb", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right")
+        tk.Button(f_top, text="🔄", command=self._actualiser_fichier, bg="#2563eb", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right")
         tk.Button(f_top, text="📂 Changer", command=self._ouvrir_selecteur_fichier, bg="#3f3f46", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right", padx=(0, 4))
 
         f_ctx = tk.Frame(self.root, bg="#18181b")
@@ -1101,10 +1403,15 @@ class OuvrirLiensApp:
 
         f_reg = tk.Frame(self.root, bg="#202024", padx=8, pady=3)
         f_reg.pack(fill="x", padx=12, pady=(0, 2))
-        for lbl_t, var_t in (("Départ:", self.var_depart), ("Seuil ≤:", self.var_seuil), ("Ouvrir +:", self.var_ensuite)):
+        for lbl_t, var_t, coul_fg in (
+            ("Dép:", self.var_depart, "#fde047"),
+            ("Seuil≤:", self.var_seuil, "#fde047"),
+            ("Ouv+:", self.var_ensuite, "#fde047"),
+            ("Max:", self.var_max_onglets, "#fca5a5"),
+        ):
             tk.Label(f_reg, text=lbl_t, bg="#202024", fg="#cbd5e1", font=("Segoe UI", 8, "bold")).pack(side="left")
-            e = tk.Entry(f_reg, textvariable=var_t, width=3, bg="#27272a", fg="#fde047", insertbackground="white", relief="flat", font=("Segoe UI", 9, "bold"), justify="center")
-            e.pack(side="left", padx=(3, 10), ipady=1)
+            e = tk.Entry(f_reg, textvariable=var_t, width=3, bg="#27272a", fg=coul_fg, insertbackground="white", relief="flat", font=("Segoe UI", 9, "bold"), justify="center")
+            e.pack(side="left", padx=(2, 7), ipady=1)
             e.bind("<Return>", lambda ev: self._appliquer_regles())
             e.bind("<KP_Enter>", lambda ev: self._appliquer_regles())
         tk.Button(f_reg, text="OK", command=self._appliquer_regles, bg="#2563eb", fg="white", relief="flat", padx=8, pady=1, font=("Segoe UI", 8, "bold")).pack(side="right")
@@ -1243,7 +1550,12 @@ class OuvrirLiensApp:
         def valider(_=None):
             sel = lb.curselection()
             idx = sel[0] if sel else 0
-            self.rafale_en_cours = "" if idx == 0 else items[idx]
+            if idx == 0:
+                self.rafale_en_cours = ""
+                self.rafale_forcee = False
+            else:
+                self.rafale_en_cours = items[idx]
+                self.rafale_forcee = True
             self.deja_signales_autre.clear()
             self._filtrer_liens_rafales(log_nouveaux=True)
             self.msg_statut, self.coul_statut = f"📝 Rafale en cours : {self.rafale_en_cours or '(aucune)'}", "#93c5fd"
@@ -1305,6 +1617,8 @@ class OuvrirLiensApp:
             nouveau = var_f.get().strip()
             if not nouveau:
                 return
+            self.rafale_forcee = False
+            self.deja_signales_autre.clear()
             self.charger_fichier(nouveau, reset_index=True, ouvrir_si_possible=False)
             self._afficher_vue_principale()
 

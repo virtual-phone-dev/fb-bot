@@ -1,47 +1,159 @@
-Voici le résumé complet de mon projet Python "Blue Music" (Windows + SQLite + Facebook Graph API v27.0) pour continuer sans tout réexpliquer :
+Voici les **3 résumés techniques complets et actualisés**, prêts à être copiés-collés directement à l'autre IA. Ils intègrent tout l'historique du projet ainsi que toutes les évolutions et nouveaux scripts de cette session.
 
-1. BASES DE DONNÉES
-- bm.db :
-  * pages(page_code, nom_page, page_id, access_token, table_phrases)
-    - Par défaut table_phrases = 'phrases' (français : bm, bmfr, bmbj, bmcg, tm...).
-    - Langues étrangères : bmao -> p_pt (portugais), bmmg -> p_mg (malgache).
-  * artistes(id, page_code, nom, lien_fb, serieux, ancien, surnom, femme, ecriture, ecriture2, ecriture3, mois, revenu, jamais, dernier_contenu_id, derniere_photo_id)
-    - Fidèle : serieux=1, ancien=1 | Nouveau/Revenant : serieux=1, ancien=0 | Pas sérieux : serieux=0 | Jamais : jamais=1 (exclu partout).
-    - mois au format JJ-MM-AAAA.
-  * contenus(id, artiste_id, fichier, nb_fois_publie, lien_contenu) — ex: dixon-ct1 (dossier : C:\autres logiciels\blue music\nouveaux)
-  * phrases / p_pt / p_mg(id, texte, nb_fois_utilisee) — ex: dixon-ct1-ph1 (le @ est remplacé par @nom ; supporte les blocs multi-lignes bilingues avec "🎶").
-  * photos_stars(id, artiste_id, fichier, nb_fois_utilisee)
-  * compteurs_jour, villes
-- histo.db :
-  * publications(artiste_id, nom, page_code, date_pub, heure_pub, contenu_id)
-  * stars_evenements(page_code, date_jour, nb_posts, heure_pub)
-  * stars_participants(page_code, date_jour, artiste_id, nom)
+---
 
-2. RÈGLES MÉTIER & PRÉFÉRENCES
-- Plafond : 50 fidèles max/page (pour Aime ta star + robot-publier ≈ 100 mentions/24h).
-- Nouveaux : rafale de 30 max/jour si < 50 fidèles, 0 si >= 50 fidèles.
-- Abréviations perso : "p" = phrases (p_pt, p_mg), "r" = rafale (r bmao.txt).
-- Style de code préféré : réglages simples en 0 / 1 / 2 en haut du fichier (ex: simulation = 1/0, page_code = 0 pour tout), affichage console groupé par grands titres, fichiers .txt ouverts dans Bloc-notes Windows.
+# PARTIE 1 : PROJET "BLUE MUSIC" — RÉSUMÉ ARCHITECTURAL & MÉTIER GLOBAL
 
-3. SCRIPTS PRINCIPAUX DÉJÀ EN PLACE
-- robot-publier.py : config intégrée (ancien=0/1/2/3), lit table_phrases de la page, exclut dernier_contenu_id + choix aléatoire, gère robot-publier-pages-lente.txt (10 posts -> pause 5-10 min), pause 7-15s, enregistre dans histo.db.
-- aime-ta-stars.py : carrousels <=10 (min 5, femmes regroupées à la fin et en 1er dans les posts), exclut derniere_photo_id + choix aléatoire, enregistre dans histo.db.
-- histo.py : tableau quotidien (posts solo, posts stars, total posts, artistes stars) + classement des plus fidèles.
-- chef.py : lit chef-liste-pages.txt (= 1/0), orchestre par argparse sans dupliquer le code dans chef.py, écrit chef.txt et ouvre des fichiers indépendants dans sorties_chef/ :
-  nettoyer-rapport.py -> (pause ajouter-ecriture.py) -> mettre-pas-serieux-auto.py (ancien=2) -> mettre-serieux.py -> mettre-nouveau.py (sur revenu.txt) -> bilan-contenus-artistes-non-publier.py (anciens & nouveaux) -> verifier-photos-manquantes.py (<4 photos).
-- fermer-bloc-note.py : ferme toutes les fenêtres notepad.exe.
-- compter-artiste.py : compte et vérifie les rafales "**" (phrases multi-lignes 🎶, ignore 1.mp4/2.mp4/3.mp4).
-- generer-liste.py & ajouter-artistes.py : mode_autres_liste, lien_contenu, phrases multi-lignes, utilisent automatiquement la table_phrases de la vraie page de l'artiste existant, bilan groupé par artiste.
-- verifier-contenus-disque.py : nettoie contenus absents + phrases -ph% dans toutes les tables de phrases.
-- telecharger-video.py : télécharge les Reels FB via yt-dlp.
-- transferer-artistes.py / transferer-artistes-special.py / transferer-artistes-automatique.py (tirage aléatoire, min_jours=32 pour pas sérieux, exclut jamais=1).
-- Autres utilitaires : ajouter-artistes-revenue.py, afficher-par-date.py, maj-mois.py, corriger-artiste.py, verifier-nouveaux.py.
+## 1. ENVIRONNEMENT & CONVENTIONS
+* **Système d'exploitation :** Windows (scripts Python 3 exécutés en console Cmder/CMD, rapports ouverts dans `notepad.exe`, édition dans Notepad++ avec plugin *Explorer*).
+* **Règle impérative de collaboration :** l'utilisateur demande **toujours le code complet** des scripts modifiés (jamais de morceaux partiels).
+* **Bases de Données (SQLite) :**
+  * `bm.db` (base principale de production).
+  * `histo.db` (historique analytique des publications et carrousels).
+* **API, Outils & Extensions Web :**
+  * **Facebook Graph API `v27.0`** (vidéos chunked `graph-video.facebook.com`, photos/carrousels, changement de photo de profil via `/{page_id}/picture`, gestion des tokens longue durée).
+  * **`yt-dlp`** (cookies Firefox + `curl_cffi` anti-bot Facebook) et **`ffmpeg`**.
+  * **Tampermonkey (Chrome)** + serveurs HTTP locaux Python :
+    * `127.0.0.1:8765` (`recevoir-liens.py` — capture de profils).
+    * `127.0.0.1:8766` (`aspirateur-presse-papier.py` — aspirateur interactif).
+    * `127.0.0.1:8767` (`ouvrir-liens.py` — gestionnaire et suivi des onglets par lots).
+* **Conventions de code :**
+  * Variables de configuration simples en haut de script (`0`, `1`, `2`, `3`).
+  * Pilotage multi-pages centralisé : **`liste-pages-mode-parallele.txt`** (`page = 1` active, `= 0` inactive ; pages lentes en haut).
+  * Sorties textuelles et rapports modulaires dans **`sorties_chef/`** (préfixés par le code page, sans apostrophes entourantes `sans_guillemets()`).
 
-4. CE QU'IL RESTE À CODER PLUS TARD
-- Filtre `COALESCE(jamais, 0) = 0` à ajouter dans robot-publier.py, aime-ta-stars.py et transferer-artistes.py.
-- Téléchargement par lot yt-dlp (depuis liste.txt ou fichier de liens).
-- Brancher les stories, l'équilibrage automatique à 50 fidèles, et l'extraction auto du français depuis les blocs bilingues vers `phrases` si besoin.
+---
 
-Dis-moi "OK" quand tu es prêt, et je te donne ce sur quoi on travaille maintenant.
+## 2. SCHÉMAS DES BASES DE DONNÉES
 
+### A. `bm.db`
+* **`pages`** : `(page_code, nom_page, page_id, access_token, table_phrases, pause_jusqua, date_du_post_aime_ta_star)`
+  * `table_phrases` : `'phrases'` (français : `bm`, `bmfr`, `bmbj`, `bmcg`, `bmci`, `bmtd`, `bmcd`, `bmga`, `bmcf`, `bmgn`, `tm`, `tmcg`, `tmci`, `tmfr`, `hfr`...) ; `'p_pt'` (`bmao`...) ; `'p_mg'` (`bmmg`...).
+  * `pause_jusqua` : `JJ-MM-AAAA à HH:MM:SS` (pause forcée page lente ou blocage spam 368).
+  * `date_du_post_aime_ta_star` : `JJ-MM-AAAA` (verrou anti-republication quotidienne).
+* **`artistes`** : `(id, page_code, nom, lien_fb, serieux, ancien, surnom, femme, ecriture, ecriture2, ecriture3, mois, revenu, jamais, dernier_contenu_id, derniere_photo_id, likes, dernier_like_date, plus_de_videos, plus_de_photos)`
+  * Statuts : Fidèle (`serieux=1, ancien=1`), Nouveau (`serieux=1, ancien=0`), Inactif (`serieux=0, ancien=0`), Exclu définitif (`jamais=1`).
+  * Fidélité consécutive : **`likes`** (`INTEGER DEFAULT 0`) + **`dernier_like_date`** (`TEXT DEFAULT ''`).
+* **`contenus`** : `(id, artiste_id, fichier, nb_fois_publie, lien_contenu)` — médias stockés dans `C:\autres logiciels\blue music\nouveaux`.
+* **`phrases` / `p_pt` / `p_mg`** : `(id, texte, nb_fois_utilisee)` (`@` remplacé dynamiquement par `@nom`).
+* **`photos_stars`** : `(id, artiste_id, fichier, nb_fois_utilisee)`.
+* **`historique_photos_profil`** *(ajoutée par `publier-photo-profil.py`)* : `(id, page_code, image_hash, nom_image, date_pub)` avec `UNIQUE(page_code, image_hash)` — empreinte SHA-256 pour empêcher de republier deux fois la même photo de profil sur une même page.
 
+### B. `histo.db`
+* **`publications`** : `(artiste_id, nom, page_code, date_pub, heure_pub, contenu_id)`.
+* **`stars_evenements`** : `(page_code, date_jour, nb_posts, heure_pub)` (cumul multi-groupes).
+* **`stars_participants`** : `(page_code, date_jour, artiste_id, nom)`.
+
+---
+
+## 3. RÈGLES MÉTIER DU PIPELINE QUOTIDIEN
+
+### A. Règle des 2 Likes consécutifs (`ancien = 1`)
+* **Jour 1 :** `likes = 0 -> 1` (`ancien = 0`).
+* **Jour 2 :** `likes = 1 -> 2` (`ancien = 0`).
+* **Jour 3 (`likes >= 2`) :** bascule à **`ancien = 1`** et `likes = 3`.
+* **Absence / Exclus / Revenus :** remise à `likes = 0` et `dernier_like_date = ''` (anti-doublon même jour via `dernier_like_date == aujourdhui`).
+
+### B. Formats des fichiers rafales (`r {page}.txt` / `liste.txt`)
+* En-têtes flexibles acceptés partout (`generer-liste.py`, `mettre-nouveau.py`, `compter-artiste.py`) :
+  * `**\nNom\nLienProfil` **OU** `**\nLienProfil\nNom` (avec drapeaux optionnels `** pv`, `** pp`).
+  * Vidéos au format `code_phrase\nlien_reel` ou `fichier.mp4\n- phrase`.
+* **Sécurité doublon inter-artistes & inter-pages :** lien vidéo déjà présent en BD (tous artistes) ou dans un `r *.txt` bloqué.
+
+---
+
+## 4. ÉCOSYSTÈME COMPLET DES SCRIPTS
+
+```
+[Navigation Facebook] ──► Tampermonkey v3.2 ──► recevoir-liens.py ──► liens-reels.txt
+                                                      │                   (blocs de 5)
+                                                      ▼                       │
+                                              [Vérif bm.db]                   ▼
+                                                                       ouvrir-liens.py
+                                                                   (Chrome réel / port 8767)
+                                                                              │
+                                                                              ▼
+[r {page}.txt] ◄────── aspirateur-presse-papier.py (port 8766 + Tampermonkey v1.8)
+      │
+      ├──► compter-artiste.py / afficher-par-date.py / corriger-phrase.py
+      ├──► generer-liste.py (multi_pages=1) ──► sorties_chef/{page}-liste-artistes*.txt
+      └──► ajouter-artistes.py (multi_pages=1, reset_nouveaux_avant_ajout=1) ──► bm.db
+                                                                                  │
+[Publications & Maintenance]                                                      ▼
+  ├──► chef.py (nettoyer-rapport → pas-serieux-auto → serieux → mettre-nouveau → bilans)
+  ├──► robot-publier.py (ancien=0/1/2/3, RAFALE_NOUVEAUX=30, pages lentes, page_par_page, 368)
+  ├──► aime-ta-stars.py (carrousels photos avec verrou quotidien)
+  ├──► actualiser-liste-pages.py (sync bm.db → liste-pages-mode-parallele.txt)
+  ├──► generer-token-long.py (short token → Page Access Tokens permanents + pages_manage_metadata)
+  └──► publier-photo-profil.py (changement photo de profil par marque/langue + anti-doublon SHA-256)
+```
+
+### Résumé des nouveaux scripts ajoutés récemment :
+1. **`actualiser-liste-pages.py`** : synchronise `liste-pages-mode-parallele.txt` depuis `bm.db` sans écraser les `0`/`1`, place toujours `PAGES_LENTES` (`["bmfr"]`) tout en haut avec 2 lignes vides, groupe par `(marque, table_phrases)` (`ORDRE_MARQUES = ["bm", "tm"]`, `ORDRE_TABLES = ["phrases", "p_pt", "p_mg"]`), écriture atomique sans `.bak`, option simple `changer_valeur = 0/1` (`marque`, `langue`, `mettre`, `inclure_lentes`), bilan concis en bas (`17 pages dans la bd`, impossible de changer les valeurs si `0`, nouvelles pages ajoutées).
+2. **`generer-token-long.py`** : échange un `SHORT_USER_TOKEN` (Graph API Explorer) en User Token longue durée puis récupère via `/me/accounts` paginé (`limit=100`) les **Page Access Tokens permanents** (`expires_at == 0`), vérifie `pages_manage_metadata` via `/me/permissions` et `/debug_token`, crée un backup horodaté de `bm.db` et met à jour `pages.access_token` (`PAGE_CIBLE = "hfr"` ou `None` pour toutes).
+3. **`publier-photo-profil.py`** : change la photo de profil des pages Facebook via `POST /{page_id}/picture` (avec secours automatique upload privé → URL → `/picture` si erreur paramètre 100), lit les pages `= 1` de `liste-pages-mode-parallele.txt` filtrées par `marque` + `langue` (`table_phrases`), empêche la republication en doublon via **SHA-256** stocké dans `bm.db.historique_photos_profil` (`bloquer_doublon_photo = 1`), et possède un mode `simulation = 1` ultra-épuré affichant uniquement photo, marque/langue, `publier_dans_toute_les_pages`, et `🎯 Cibles` (en excluant déjà les doublons).
+4. **`robot-publier.py`** : publication vidéo/photo sur Facebook Graph API `v27.0`. Modes `ancien = 0` (nouveaux ≤ `30`/jour hors revenus), `1` (anciens), `2` (tous), `3` (revenus). Gère `mode_parallele = 1` via `liste-pages-mode-parallele.txt`, `page_par_page = 1` (saute une page en pause puis y revient), `attendre_page_lente = 1`, `robot-publier-pages-lente.txt` (`nombre_posts_lente = 10`, pause en BD `pause_lente_min/max`), anti-répétition `dernier_contenu_id`, choix aléatoire des vidéos/phrases les moins utilisées, arrêt/pause sur erreur `368` (`1390008`), et journalisation dans `histo.db`.
+
+---
+---
+
+# PARTIE 2 : SCRIPT DÉDIÉ — `aspirateur-presse-papier.py` (+ Tampermonkey v1.8)
+
+## 1. MISSION & ERGONOMIE
+Capturer les artistes et leurs vidéos depuis Facebook dans n'importe quel ordre (**Nom → Lien → Vidéos**, **Lien → Nom → Vidéos**, ou **Vidéos d'abord → Nom/Lien**), sans `Alt+Tab` ni perte de données :
+* **Surveillance native du presse-papier Win32 (`ctypes`)** : `GetClipboardSequenceNumber()`, `OpenClipboard`, `GetClipboardData(CF_UNICODETEXT)` avec repli `CF_TEXT` et `root.clipboard_get()`, boucle à `INTERVALLE_MS = 250`, anti-coupure navigateur (`_essais_vide < 3`), nettoyage des caractères invisibles (`INVISIBLES_RE`), ré-autorisation de re-copie après `0.8s`.
+* **Gestion du focus Windows 64-bit safe** : `_sauvegarder_fenetre_precedente()` / `_restaurer_fenetre_precedente()`, `AttachThreadInput` protégé par `try...finally` + contournement `VK_MENU` si Foreground Lock Timeout. Ne reprend jamais le focus si l'opérateur a basculé volontairement sur Notepad++ ou une autre application.
+* **Toasts non intrusifs** : `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST` (ne vole jamais le focus clavier).
+
+---
+
+## 2. FILTRAGE STRICT SOURCE FACEBOOK (DERNIÈRE ÉVOLUTION)
+Pour garantir qu'aucune copie faite hors du site Facebook (Notepad++, CMD, Google, ChatGPT, `ouvrir-liens.py`, etc.) ne soit jamais aspirée :
+1. **Propriétaire réel du presse-papier (`_user32.GetClipboardOwner()`) :** `obtenir_exe_hwnd(owner_hwnd)` vérifie le processus ayant copié le texte. Si ce n'est pas un navigateur (`chrome.exe`, `firefox.exe`, `msedge.exe`, `brave.exe`, `opera.exe`), la copie est bloquée **même en cas d'`Alt+Tab` rapide < 250 ms**.
+2. **Fenêtre active (`infos_fenetre_active()`) :** doit obligatoirement être un navigateur autorisé (et hors `APPS_BLOQUEES` / `SITES_BLOQUES`).
+3. **Suppression du contournement par URL :** copier un lien `facebook.com/` ou `fb.watch/` depuis un autre site/éditeur ne contourne plus le filtre.
+4. **Validation stricte du titre d'onglet (`titre_est_facebook(titre)`) :** retire le suffixe du navigateur (`- Google Chrome`, `- Mozilla Firefox`, `- Microsoft Edge`, profils, compteurs de notifications `(3) `) puis exige un vrai titre Facebook (`^facebook$` ou finissant par `| facebook`, `- facebook`, `• facebook`, `· facebook`).
+5. **Log console explicite** en cas de blocage : `🛡️ [COPIE IGNORÉE - raison] ...`.
+
+---
+
+## 3. COMPTEUR GLOBAL D'OBJECTIF & INTERFACE HAUTE (DERNIÈRE ÉVOLUTION)
+* **Variable de config code uniquement** : `OBJECTIF_ARTISTES_JOUR = 300` (modifiable uniquement dans `aspirateur-presse-papier.py`, pas de champ Tkinter).
+* **Comptage multi-fichiers (`_compter_artistes_table_phrases()`) :** additionne les artistes (avec au moins 1 vidéo) de tous les `r {page}.txt` appartenant à la même `table_phrases` (`_table_phrases_courante()`).
+* **Affichage en haut à droite (`lbl_compteur_obj`) :** placé tout au coin droit (`🔄 BD`, `📂 Changer`, `➕ Existant` décalés à gauche), mis à jour en direct lors de la validation/autosave du code.
+* **Couleurs motivantes par paliers :**
+  * `< 50` : **rouge** (`#991b1b`)
+  * `50 – 149` : **orange** (`#ea580c`)
+  * `150 – 249` : **bleu vif** (`#0284c7`)
+  * `≥ 250` : **vert** (`#16a34a`)
+* **En-tête gauche :** format `1/10 artistes • r bm.txt` (en `Segoe UI 8 bold`).
+
+---
+
+## 4. STOCKAGE SÉCURISÉ, MODE ÉQUILIBRÉ & MODE 1 VIDÉO
+* **Mode Équilibré (`MODE_EQUILIBRE = 1`) :** rotation automatique par paliers (`PALIER_EQUILIBRE = 10`, puis `20`, `30`...) sur les pages de `TABLE_PHRASES_EQUILIBRE` (`"phrases"`, ne change jamais toute seule sauf choix manuel via `🗂️`), triées selon `ORDRE_GROUPES_EQUILIBRE = ["bm", "tm"]`, puis le reste par ordre alphabétique.
+* **Double écriture disque sûre :** ajout pur `"ab"` pour un nouveau bloc `**`, ou insertion atomique `.tmp` + `flush()` + `os.fsync()` + `os.replace()` à `pos_fin_entete` / `pos_fin_contenu` lors de la reprise d'un artiste existant.
+* **Mode Transit (`aspirateur.txt`) :** permet de copier/cliquer des vidéos avant même d'avoir le nom/lien de l'artiste ; `_flusher_transit_dans_artiste()` les transfère dès l'identification.
+* **Mode 1 seule vidéo (`une_seule_video = 1`) :**
+  * Clôture logique dès qu'un code valide est tapé (autosave `350 ms` si présent dans `danse2.txt`, ou `Entrée`).
+  * **Remplacement sécurisé (`🔄 Remplacer ?`) :** si l'artiste a déjà une vidéo codée, la nouvelle vidéo n'écrase l'ancienne qu'après saisie d'un code valide ; si l'opérateur annule (`Échap`) ou change d'onglet, l'ancienne vidéo est conservée intacte.
+* **Serveur HTTP local (`127.0.0.1:8766`) & Tampermonkey v1.8 :**
+  * Endpoints : `/ping`, `/liens_existants` (cache JSON versionné de `bm.db` + tous les `r *.txt` + transit + session), `/cmd` (polling `400 ms` + suivi de l'onglet actif/visible), `/visite`, `/video`, `/onglet`, `/quitte`.
+  * **Blocage synchrone dans Chrome** des vidéos déjà enregistrées (`BLOQUER_VIDEO_EXISTANTE = 1`), déblocable ponctuellement avec `Shift+Clic`.
+  * **Fermeture auto d'onglet (`AUTO_FERMER_ONGLET_COMPLET = 1`)** + **nettoyage auto (`AUTO_NETTOYER_QUAND_QUITTE = 1`)** protégés par 3 verrous anti-Notepad++ / multi-fenêtres (ne déclenche rien si l'utilisateur bascule hors navigateur ou vers un autre profil Chrome, et attend `0.25s` sur `/quitte`).
+  * **Bouton `🚫 jamais` :** passe directement `jamais = 1, serieux = 0, ancien = 0` en BD (ou insère l'artiste directement en `jamais = 1`), retire son bloc éventuel du `r *.txt` courant et ferme son onglet s'il est encore visible.
+
+---
+---
+
+# PARTIE 3 : SCRIPT DÉDIÉ — `ouvrir-liens.py` (& Tampermonkey port `8767`)
+
+## 1. RÔLE DANS LE PIPELINE
+`ouvrir-liens.py` est le lanceur et gestionnaire intelligent d'onglets Chrome qui fait le pont entre la capture initiale (`recevoir-liens.py` → `liens-reels.txt`) et l'aspiration manuelle/assistée dans `aspirateur-presse-papier.py` :
+* **Ouverture contrôlée par lots dans le navigateur réel** (ex. par paquets de 5), évitant de saturer Chrome tout en maintenant un flux continu d'onglets prêts à aspirer.
+* **Choix du profil Chrome** (ex. `Profile 4`, `jeff`, etc.).
+* **Règles souples de pilotage** : gestion des paramètres **`Départ`**, **`Seuil`**, **`Ouvrir+`** pour recharger automatiquement de nouveaux onglets au fur et à mesure que les onglets ouverts sont traités et fermés.
+* **Filtre anti-doublons inter-rafales (`r *.txt`)** : empêche de rouvrir des profils/liens déjà présents dans les fichiers rafales en cours.
+* **Communication temps réel via serveur local HTTP `127.0.0.1:8767`** couplé au script Tampermonkey dédié pour suivre l'ouverture, la présence et la fermeture des onglets dans Chrome.
+
+> ⚠️ **Note importante pour l'autre IA :** le code source complet de `ouvrir-liens.py` (et de son script Tampermonkey port `8767`) n'a **pas** été collé dans cette session ; seules son architecture et ses fonctionnalités globales ci-dessus proviennent du dossier de référence du projet. **Demande à l'utilisateur de te coller `ouvrir-liens.py` avant toute modification de ce fichier.**
