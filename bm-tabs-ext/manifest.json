@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Blue Music - Compteur Exact Onglets",
+  "version": "1.0",
+  "description": "Envoie le nombre exact d'onglets Facebook ouverts à ouvrir-liens.py (port 8767)",
+  "permissions": ["tabs"],
+  "host_permissions": ["http://127.0.0.1:8767/*"],
+  "background": {
+    "service_worker": "background.js"
+  }
+}
