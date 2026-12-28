@@ -1,3 +1,5 @@
+
+
 import json
 import math
 import os
@@ -55,10 +57,11 @@ FICHIER_RAFALE_EN_COURS = ""
 # ======================================================
 
 DELAI_SCAN_DEPART_SEC = 2.0
+DELAI_ALERTE_EXT_SEC = 6.0
 GRACE_FERMETURE_SEC = 2.0
 COOLDOWN_AUTO_SEC = 4.0
 TTL_TOMBSTONE_SEC = 0.5
-TTL_ATTENTE_EXACT_SEC = 10.0
+TTL_ATTENTE_EXACT_SEC = 25.0
 INTERVALLE_SURVEILLANCE_MS = 150
 
 EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png")
@@ -364,7 +367,6 @@ def sauver_memoire(data):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
             f.flush()
-            os.fsync(f.fileno())
         os.replace(tmp, FICHIER_MEMOIRE)
     except Exception as e:
         print(f"⚠️ Erreur sauvegarde mémoire '{FICHIER_MEMOIRE}' : {e}")
@@ -570,6 +572,11 @@ class OuvrirLiensApp:
         self._lock_ext = threading.Lock()
         self.urls_a_ouvrir_ext = []
         self.ts_dernier_tabs_exact = 0.0
+        self.ts_dernier_hb_tm = 0.0
+        self._etat_conn_affiche = None
+        self._lbl_ext_badge = None
+        self._lbl_alerte_ext = None
+        self._frame_ctx = None
 
         self.demarrage_amorce_fait = False
         self.onglets_actifs = {}
@@ -606,14 +613,62 @@ class OuvrirLiensApp:
     def _utiliser_memoire_ouverts(self):
         return self.mode_fichier == 1
 
+    def _etat_connexion_chrome(self):
+        now = time.monotonic()
+        with self._lock_ext:
+            ts_ext = self.ts_dernier_tabs_exact
+            ts_tm = self.ts_dernier_hb_tm
+        if ts_ext > 0.0 and (now - ts_ext) <= DELAI_ALERTE_EXT_SEC:
+            return "ext"
+        if ts_tm > 0.0 and (now - ts_tm) <= DELAI_ALERTE_EXT_SEC:
+            return "tm"
+        return "off"
+
+    def _maj_statut_ext_ui(self, forcer=False):
+        if self.en_selecteur:
+            return
+        etat = self._etat_connexion_chrome()
+        if not forcer and etat == self._etat_conn_affiche:
+            return
+        self._etat_conn_affiche = etat
+        if self._lbl_ext_badge is not None and self._lbl_ext_badge.winfo_exists():
+            if etat == "ext":
+                self._lbl_ext_badge.config(text="🟢 EXT", bg="#14532d", fg="#86efac")
+            elif etat == "tm":
+                self._lbl_ext_badge.config(text="🟡 TM", bg="#713f12", fg="#fef08a")
+            else:
+                self._lbl_ext_badge.config(text="🔴 EXT", bg="#7f1d1d", fg="#fecaca")
+        if self._lbl_alerte_ext is not None and self._lbl_alerte_ext.winfo_exists():
+            if etat == "ext":
+                self._lbl_alerte_ext.pack_forget()
+            elif etat == "tm":
+                self._lbl_alerte_ext.config(
+                    text="⚠️ bm-tabs-ext inactive (seul TM répond) — Active/Recharge bm-tabs-ext !",
+                    bg="#854d0e",
+                    fg="#fef08a",
+                )
+                if self._frame_ctx is not None and self._frame_ctx.winfo_exists():
+                    self._lbl_alerte_ext.pack(fill="x", padx=12, pady=(0, 3), before=self._frame_ctx)
+            else:
+                self._lbl_alerte_ext.config(
+                    text="⚠️ Extension bm-tabs-ext / TM inactif — Recharge l'extension (chrome://extensions) ou F5 !",
+                    bg="#9a3412",
+                    fg="#ffedd5",
+                )
+                if self._frame_ctx is not None and self._frame_ctx.winfo_exists():
+                    self._lbl_alerte_ext.pack(fill="x", padx=12, pady=(0, 3), before=self._frame_ctx)
+            self._placer_fenetre()
+
     def _ouvrir_urls(self, urls):
-        """Ouvre silencieusement en arrière-plan via bm-tabs-ext (active: false), sinon repli sur Chrome normal."""
+        """Si bm-tabs-ext a été vue (et OUVRIR_EN_ARRIERE_PLAN=1), passe TOUJOURS par sa file (zéro double ouverture subprocess.Popen !)."""
         if not urls:
             return False, "aucune"
-        ext_vivante = self.extension_exacte_active and (time.monotonic() - self.ts_dernier_tabs_exact) < 6.0
-        if OUVRIR_EN_ARRIERE_PLAN == 1 and ext_vivante:
+        if OUVRIR_EN_ARRIERE_PLAN == 1 and self.extension_exacte_active:
             with self._lock_ext:
-                self.urls_a_ouvrir_ext.extend(urls)
+                deja = {cle_profil_ou_url(u) for u in self.urls_a_ouvrir_ext}
+                for u in urls:
+                    if cle_profil_ou_url(u) not in deja:
+                        self.urls_a_ouvrir_ext.append(u)
             return True, "bg"
         ok = ouvrir_lot_chrome(self.chrome_exe, urls, self.profil_chrome)
         return ok, "chrome"
@@ -647,7 +702,7 @@ class OuvrirLiensApp:
                     with app._lock_ext:
                         urls = list(app.urls_a_ouvrir_ext)
                         app.urls_a_ouvrir_ext.clear()
-                    app.ts_dernier_tabs_exact = time.monotonic()
+                        app.ts_dernier_tabs_exact = time.monotonic()
                     self._repondre(200, {"ok": True, "urls": urls})
                     return
                 self._repondre(404, {"ok": False})
@@ -661,20 +716,24 @@ class OuvrirLiensApp:
                     return
                 if self.path.startswith("/tabs_exact"):
                     tabs = data.get("tabs")
-                    if isinstance(tabs, list):
-                        app.ts_dernier_tabs_exact = time.monotonic()
-                        app.queue_events.put(("tabs_exact", "", "", tabs))
                     with app._lock_ext:
+                        app.ts_dernier_tabs_exact = time.monotonic()
                         urls = list(app.urls_a_ouvrir_ext)
                         app.urls_a_ouvrir_ext.clear()
+                    if isinstance(tabs, list):
+                        app.queue_events.put(("tabs_exact", "", "", tabs))
                     self._repondre(200, {"ok": True, "ouvrir_urls": urls})
                     return
                 tab_id, url, visible = str(data.get("tab_id", "")).strip(), str(data.get("url", "")).strip(), bool(data.get("visible", True))
                 if self.path.startswith("/heartbeat") and tab_id and url:
+                    with app._lock_ext:
+                        app.ts_dernier_hb_tm = time.monotonic()
                     app.queue_events.put(("heartbeat", tab_id, url, visible))
                     self._repondre(200, {"ok": True})
                     return
                 if self.path.startswith("/ferme") and (tab_id or url):
+                    with app._lock_ext:
+                        app.ts_dernier_hb_tm = time.monotonic()
                     app.queue_events.put(("ferme", tab_id, url, False))
                     self._repondre(200, {"ok": True})
                     return
@@ -725,6 +784,8 @@ class OuvrirLiensApp:
         self.en_attente_chargement.clear()
         self.fermetures_en_cours.clear()
         self.tabs_fermes.clear()
+        with self._lock_ext:
+            self.urls_a_ouvrir_ext.clear()
         self.pret_auto_ts = self.prochaine_ouverture_ts = time.monotonic() + DELAI_SCAN_DEPART_SEC
         self.msg_statut, self.coul_statut = f"🧹 Sync : re-scan ({DELAI_SCAN_DEPART_SEC}s)...", "#93c5fd"
         self._maj_affichage()
@@ -878,12 +939,14 @@ class OuvrirLiensApp:
             self._sauver_etat_memoire()
 
     def _detail_compteur(self):
+        with self._lock_ext:
+            cles_file_ext = {cle_profil_ou_url(u) for u in self.urls_a_ouvrir_ext if u}
         if self.extension_exacte_active:
             cles_ex = {t["cle"] for t in self.tabs_exact_list if t.get("cle")}
-            att_non_vus = {c for c in self.en_attente_chargement if c not in cles_ex}
+            att_non_vus = ({c for c in self.en_attente_chargement if c not in cles_ex} | {c for c in cles_file_ext if c not in cles_ex})
             return len(self.tabs_exact_list) + len(att_non_vus), len(self.tabs_exact_list), len(att_non_vus), 0
         cles_hb = {info["cle"] for info in self.onglets_actifs.values() if info.get("cle")}
-        att_non_vus = {c for c in self.en_attente_chargement if c not in cles_hb}
+        att_non_vus = {c for c in self.en_attente_chargement if c not in cles_hb} | {c for c in cles_file_ext if c not in cles_hb}
         ferm_non_vus = {c for c in self.fermetures_en_cours if c not in cles_hb and c not in att_non_vus}
         return len(self.onglets_actifs) + len(att_non_vus) + len(ferm_non_vus), len(self.onglets_actifs), len(att_non_vus), len(ferm_non_vus)
 
@@ -891,13 +954,17 @@ class OuvrirLiensApp:
         return self._detail_compteur()[0]
 
     def _cles_actives(self):
+        with self._lock_ext:
+            cles_file_ext = {cle_profil_ou_url(u) for u in self.urls_a_ouvrir_ext if u}
         if self.extension_exacte_active:
             actifs = {t["cle"] for t in self.tabs_exact_list if t.get("cle")}
             actifs.update(self.en_attente_chargement.keys())
+            actifs.update(cles_file_ext)
             return actifs
         actifs = {info["cle"] for info in self.onglets_actifs.values() if info.get("cle")}
         actifs.update(self.en_attente_chargement.keys())
         actifs.update(self.fermetures_en_cours.keys())
+        actifs.update(cles_file_ext)
         return actifs
 
     def _ouvrir_lot_courant(self, log=True):
@@ -967,7 +1034,7 @@ class OuvrirLiensApp:
         self._enregistrer_ouverts(urls)
         if dernier_num is not None:
             self.idx_lot = min(dernier_num // self.taille_lot, self.nb_lots - 1)
-        nb_apres, nb_ok2, nb_att2, nb_f2 = self._detail_compteur()
+        nb_apres, nb_ok2, nb_att2, _ = self._detail_compteur()
         tag_via = " 🤫BG" if via == "bg" else ""
         self.msg_statut, self.coul_statut = (f"⚡ +{len(a_ouvrir)}{tag_via} • {nb_apres}/{self.max_onglets} • ⚠️ {len(nouv_sautes)} sauté(s)", "#fde047") if nouv_sautes else (f"⚡ +{len(a_ouvrir)} ouvert(s){tag_via} • {nb_apres}/{self.max_onglets}", "#86efac")
         print(f"⚡ [{tag}{' BG' if via == 'bg' else ''}] +{len(a_ouvrir)}/{nb_demande} -> total={nb_apres}/{self.max_onglets} (ok={nb_ok2}, att={nb_att2}) :")
@@ -1083,8 +1150,11 @@ class OuvrirLiensApp:
                                 self.fermetures_en_cours[cle_fermee] = maintenant
                         changement = True
 
+            # Ne purge jamais un lien en attente tant qu'il est encore dans urls_a_ouvrir_ext !
+            with self._lock_ext:
+                cles_encore_en_file = {cle_profil_ou_url(u) for u in self.urls_a_ouvrir_ext if u}
             if self.extension_exacte_active:
-                for cle in [c for c, v in self.en_attente_chargement.items() if (maintenant - v["ts"]) >= TTL_ATTENTE_EXACT_SEC]:
+                for cle in [c for c, v in self.en_attente_chargement.items() if c not in cles_encore_en_file and (maintenant - v["ts"]) >= TTL_ATTENTE_EXACT_SEC]:
                     self.en_attente_chargement.pop(cle, None)
                     changement = True
             elif EXPIRER_PAR_SILENCE == 1:
@@ -1093,7 +1163,7 @@ class OuvrirLiensApp:
                     if (maintenant - v["ts"]) > (self.ttl_visible if v.get("visible", True) else self.ttl_hidden):
                         self.onglets_actifs.pop(tid, None)
                         changement = True
-                for cle in [c for c, v in self.en_attente_chargement.items() if (maintenant - v["ts"]) > self.ttl_attente]:
+                for cle in [c for c, v in self.en_attente_chargement.items() if c not in cles_encore_en_file and (maintenant - v["ts"]) > self.ttl_attente]:
                     self.en_attente_chargement.pop(cle, None)
                     changement = True
 
@@ -1105,9 +1175,11 @@ class OuvrirLiensApp:
                 self._completer_onglets_auto()
 
             sec_actuelle = int(maintenant)
-            if self.mode_temps and self.ouvrir_auto and not self.en_selecteur and sec_actuelle != self._dernier_maj_compteur_sec:
+            if not self.en_selecteur and sec_actuelle != self._dernier_maj_compteur_sec:
                 self._dernier_maj_compteur_sec = sec_actuelle
-                self._maj_ligne_suivi()
+                self._maj_statut_ext_ui(forcer=False)
+                if self.mode_temps and self.ouvrir_auto:
+                    self._maj_ligne_suivi()
 
             if changement and not self.en_selecteur:
                 self._maj_affichage()
@@ -1236,7 +1308,7 @@ class OuvrirLiensApp:
         if self.en_selecteur or not hasattr(self, "listbox") or not self.listbox.winfo_exists():
             return
         debut, fin, lot = self._lot_courant()
-        self.lbl_fichier.config(text=f"📄 {raccourcir(os.path.basename(self.chemin_fichier), 22)} • {len(self.liens)} à ouvrir")
+        self.lbl_fichier.config(text=f"📄 {raccourcir(os.path.basename(self.chemin_fichier), 20)} • {len(self.liens)} à ouvrir")
         self.btn_profil.config(text=f"👤 {raccourcir(nom_affiche_profil(self.profil_chrome), 18)}")
         self.btn_rafale.config(text=f"📝 {raccourcir(self.rafale_en_cours or 'Aucune', 14)}")
         nb_sa = len(self.sautes_autre)
@@ -1245,6 +1317,7 @@ class OuvrirLiensApp:
         self.lbl_nb_lots.config(text=f"/{self.nb_lots}")
         self.var_lot.set(str(self.idx_lot + 1) if self.nb_lots > 0 else "0")
         self._maj_ligne_suivi()
+        self._maj_statut_ext_ui(forcer=False)
         self.lbl_statut.config(text=raccourcir(self.msg_statut, 68), fg=self.coul_statut)
         self.listbox.delete(0, tk.END)
         for num, (nom, url) in enumerate(lot, start=debut + 1):
@@ -1267,11 +1340,28 @@ class OuvrirLiensApp:
         f_top.pack(fill="x", padx=12, pady=(8, 3))
         self.lbl_fichier = tk.Label(f_top, text="", bg="#18181b", fg="#93c5fd", font=("Segoe UI", 9, "bold"), anchor="w")
         self.lbl_fichier.pack(side="left", fill="x", expand=True)
+        self._lbl_ext_badge = tk.Label(f_top, text="🔴 EXT", bg="#7f1d1d", fg="#fecaca", font=("Segoe UI", 7, "bold"), padx=5, pady=2)
+        self._lbl_ext_badge.pack(side="right", padx=(4, 0))
         tk.Button(f_top, text="🔄", command=self._actualiser_fichier, bg="#2563eb", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right")
         tk.Button(f_top, text="📂 Changer", command=self._ouvrir_selecteur_fichier, bg="#3f3f46", fg="white", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold")).pack(side="right", padx=(0, 4))
 
+        # Bandeau d'alerte dynamique si bm-tabs-ext et/ou Tampermonkey sont inactifs
+        self._lbl_alerte_ext = tk.Label(
+            self.root,
+            text="⚠️ Extension bm-tabs-ext / TM inactif — Recharge l'extension (chrome://extensions) ou F5 !",
+            bg="#9a3412",
+            fg="#ffedd5",
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+            padx=8,
+            pady=4,
+            wraplength=LARGEUR_POPUP - 36,
+            justify="left",
+        )
+
         f_ctx = tk.Frame(self.root, bg="#18181b")
         f_ctx.pack(fill="x", padx=12, pady=(0, 4))
+        self._frame_ctx = f_ctx
         self.btn_profil = tk.Button(f_ctx, text="", command=self._ouvrir_selecteur_profil, bg="#3f3f46", fg="#f4f4f5", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold"))
         self.btn_profil.pack(side="left", padx=(0, 4))
         self.btn_rafale = tk.Button(f_ctx, text="", command=self._ouvrir_selecteur_rafale, bg="#27272a", fg="#e4e4e7", relief="flat", padx=7, pady=2, font=("Segoe UI", 8, "bold"))
@@ -1367,6 +1457,7 @@ class OuvrirLiensApp:
         bind_nav("s", lambda: self._aller_lot(self.idx_lot + 1, ouvrir=True))
         bind_nav("p", lambda: self._aller_lot(self.idx_lot - 1, ouvrir=True))
         bind_nav("r", lambda: (self._ouvrir_lot_courant(log=True), self._maj_affichage()))
+        self._maj_statut_ext_ui(forcer=True)
         self._maj_affichage()
 
     def _unbind_nav(self):
