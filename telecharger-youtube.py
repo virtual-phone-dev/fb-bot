@@ -11,8 +11,8 @@ except ImportError:
     sys.exit(1)
 
 # ======================= CONFIG =======================
-URL_YOUTUBE = "https://youtu.be/K4Efbp1t3FM?si=1CpvJ9Nh6K4Myk9O"        # Vidéo ou YouTube Shorts
-NOM_FICHIER = "test_youtube"                                       # Nom final (sans .mp4)
+URL_YOUTUBE = "https://www.youtube.com/watch?v=VtefFHPa4Mg"        # Vidéo ou YouTube Shorts
+NOM_FICHIER = ""                                                   # Vide = titre YouTube auto (ou nom personnalisé sans .mp4)
 DOSSIER_DESTINATION = r"C:\autres logiciels\blue music\nouveaux"
 QUALITE_MAX = 720                                                  # 720 (recommandé pour FB) ou 1080
 
@@ -33,9 +33,9 @@ DEBUG_YTDLP = False                                                # Passer à T
 # ======================================================
 
 URL_YOUTUBE = URL_YOUTUBE.strip()
+NOM_FICHIER = NOM_FICHIER.strip()
 DOSSIER_SCRIPT = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
 os.makedirs(DOSSIER_DESTINATION, exist_ok=True)
-chemin_complet = os.path.join(DOSSIER_DESTINATION, f"{NOM_FICHIER}.mp4")
 
 
 def trouver_ffmpeg():
@@ -185,8 +185,12 @@ try:
 except ImportError:
     print('ℹ️ Module yt-dlp-ejs absent (recommandé : python -m pip install -U "yt-dlp[default]")')
 
+modele_nom = f"{NOM_FICHIER}.%(ext)s" if NOM_FICHIER else "%(title)s.%(ext)s"
+print(f"📝 Nom du fichier : {NOM_FICHIER if NOM_FICHIER else 'automatique (titre YouTube)'}")
+
 ydl_opts = {
-    "outtmpl": os.path.join(DOSSIER_DESTINATION, f"{NOM_FICHIER}.%(ext)s"),
+    "outtmpl": os.path.join(DOSSIER_DESTINATION, modele_nom),
+    "windowsfilenames": True,
     "format": format_yt,
     "noplaylist": True,
     "overwrites": True,
@@ -212,7 +216,23 @@ if ffmpeg_exe:
 
 def telecharger(options):
     with yt_dlp.YoutubeDL(options) as ydl:
-        return ydl.extract_info(URL_YOUTUBE, download=True)
+        infos = ydl.extract_info(URL_YOUTUBE, download=True)
+        chemin_final = None
+        if infos:
+            req_dl = infos.get("requested_downloads") or []
+            if req_dl and req_dl[0].get("filepath"):
+                chemin_final = req_dl[0]["filepath"]
+            elif infos.get("filepath"):
+                chemin_final = infos["filepath"]
+            elif infos.get("_filename"):
+                chemin_final = infos["_filename"]
+            else:
+                chemin_final = ydl.prepare_filename(infos)
+                if options.get("merge_output_format") == "mp4":
+                    base, _ = os.path.splitext(chemin_final)
+                    if os.path.isfile(base + ".mp4"):
+                        chemin_final = base + ".mp4"
+        return infos, chemin_final
 
 
 def ajouter_cookies(options):
@@ -241,6 +261,7 @@ print("⏳ Téléchargement YouTube en cours...")
 print(f"🔗 URL : {URL_YOUTUBE}\n")
 
 infos = None
+chemin_final = None
 opts_actuelles = dict(ydl_opts)
 cookies_actifs = False
 
@@ -252,7 +273,7 @@ if COOKIES_TOUJOURS_ACTIFS:
 
 try:
     try:
-        infos = telecharger(opts_actuelles)
+        infos, chemin_final = telecharger(opts_actuelles)
     except Exception as e:
         msg = str(e).lower()
         indice_auth_ou_format = any(
@@ -276,21 +297,21 @@ try:
             opts_actuelles = opts_auth
             cookies_actifs = True
             try:
-                infos = telecharger(opts_actuelles)
+                infos, chemin_final = telecharger(opts_actuelles)
             except Exception as e2:
                 if "requested format is not available" not in str(e2).lower():
                     raise
                 print("\n🔄 Nouvelle tentative avec sélection de format assouplie...")
                 opts_secours = dict(opts_actuelles)
                 opts_secours["format"] = "bv*+ba/b" if ffmpeg_exe else "b/best"
-                infos = telecharger(opts_secours)
+                infos, chemin_final = telecharger(opts_secours)
 
         # 2) Si les cookies étaient déjà actifs et que seul le format bloque
         elif "requested format is not available" in msg:
             print("\n🔄 Nouvelle tentative avec sélection de format assouplie...")
             opts_secours = dict(opts_actuelles)
             opts_secours["format"] = "bv*+ba/b" if ffmpeg_exe else "b/best"
-            infos = telecharger(opts_secours)
+            infos, chemin_final = telecharger(opts_secours)
         else:
             raise
 
@@ -298,16 +319,24 @@ try:
     duree = infos.get("duration") or 0
     mins, secs = divmod(int(duree), 60)
 
-    if os.path.isfile(chemin_complet):
-        taille_mo = os.path.getsize(chemin_complet) / (1024 * 1024)
+    if chemin_final and not os.path.isfile(chemin_final):
+        base, _ = os.path.splitext(chemin_final)
+        if os.path.isfile(base + ".mp4"):
+            chemin_final = base + ".mp4"
+
+    if chemin_final and os.path.isfile(chemin_final):
+        taille_mo = os.path.getsize(chemin_final) / (1024 * 1024)
         print(f"\n✅ SUCCÈS ! ({titre} — {mins}m{secs:02d}s)")
-        print(f"📁 {chemin_complet} ({taille_mo:.2f} Mo)")
-    else:
+        print(f"📁 {chemin_final} ({taille_mo:.2f} Mo)")
+    elif NOM_FICHIER:
         trouves = [f for f in os.listdir(DOSSIER_DESTINATION) if f.startswith(NOM_FICHIER)]
         if trouves:
-            print(f"\n✅ SUCCÈS ! Fichier enregistré : {trouves[0]}")
+            print(f"\n✅ SUCCÈS ! Fichier enregistré : {os.path.join(DOSSIER_DESTINATION, trouves[0])}")
         else:
             print("\n⚠️ Téléchargement terminé, vérifie dans le dossier 'nouveaux'.")
+    else:
+        print(f"\n✅ SUCCÈS ! ({titre} — {mins}m{secs:02d}s)")
+        print(f"📁 Vérifie dans : {DOSSIER_DESTINATION}")
 
 except Exception as e:
     msg = str(e).lower()
