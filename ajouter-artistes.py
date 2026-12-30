@@ -1,3 +1,4 @@
+import datetime
 import os
 import re
 import shutil
@@ -9,16 +10,27 @@ DOSSIER_SORTIES = "sorties_chef"
 FICHIER_PAGES_PARALLELE = "liste-pages-mode-parallele.txt"
 SUFFIXE_SORTIE = "-liste-artistes.txt"            # ex: sorties_chef\bmfr-liste-artistes.txt
 FICHIER_CLASSIQUE = "liste_artistes.py"           # utilisé si multi_pages = 0
+DOSSIER_BACKUP_RAFALES = "backups_rafales"        # backup avant vidage (hors racine pour ne pas polluer r *.txt)
 
 # ======================= CONFIG =======================
-multi_pages = 1                  # 1 = traite les sorties_chef\{page}-liste-artistes.txt des pages (= 1) | 0 = liste_artistes.py
-reset_nouveaux_avant_ajout = 1   # 1 = passe les anciens nouveaux (serieux=1, ancien=0) à serieux=0 avant d'ajouter les tout frais | 0 = non
+multi_pages = 1                       # 1 = traite les sorties_chef\{page}-liste-artistes.txt des pages (= 1) | 0 = liste_artistes.py
+reset_nouveaux_avant_ajout = 1        # 1 = passe les anciens nouveaux (serieux=1, ancien=0) à serieux=0 avant d'ajouter les tout frais | 0 = non
+vider_rafale_apres_ajout = 1          # 1 = vide r {page}.txt après ajout vérifié en BD (jamais si erreur ou incohérence) | 0 = non
+backup_rafale_avant_vidage = 1        # 1 = sauvegarde une copie de r {page}.txt dans backups_rafales/ avant de le vider | 0 = non
+bloquer_vidage_si_avertissement = 1   # 0 = bloque seulement si erreur / élément absent de bm.db | 1 = bloque aussi si conflit écriture / page diff / doublon
 # ======================================================
 
 if multi_pages not in (0, 1):
     raise SystemExit("❌ 'multi_pages' doit valoir 1 ou 0.")
 if reset_nouveaux_avant_ajout not in (0, 1):
     raise SystemExit("❌ 'reset_nouveaux_avant_ajout' doit valoir 1 ou 0.")
+if vider_rafale_apres_ajout not in (0, 1):
+    raise SystemExit("❌ 'vider_rafale_apres_ajout' doit valoir 1 ou 0.")
+
+EXTENSIONS_OK = (".mp4", ".mov", ".avi", ".mkv", ".jpg", ".jpeg", ".png")
+MODELES_A_IGNORER = {"1.mp4", "2.mp4", "3.mp4"}
+MOTIF_SEPARATEUR_ETOILES = re.compile(r"(?m)^[ \t]*\*\*(?:[ \t]+[^\r\n]*)?[ \t]*\r?$")
+MOTIF_PROFIL_ID = re.compile(r"[?&]id=(\d+)")
 
 
 def sans_guillemets(texte):
@@ -62,6 +74,39 @@ def cle_lien_contenu(url):
     if m:
         return f"v:{m.group(1)}"
     return u.rstrip("/").lower()
+
+
+def cle_lien_profil(url):
+    if not url:
+        return None
+    m = MOTIF_PROFIL_ID.search(url)
+    if m:
+        return "id:" + m.group(1)
+    m = re.match(r"https?://(?:www\.|m\.|web\.)?(?:facebook|fb)\.com/([^/?#]+)", url.strip(), re.IGNORECASE)
+    if m and m.group(1).lower() != "profile.php":
+        seg = m.group(1).lower()
+        if seg not in {
+            "reel", "reels", "watch", "videos", "video", "posts", "photo", "photos",
+            "stories", "groups", "marketplace", "notifications", "messages", "friends",
+            "bookmarks", "settings", "search", "gaming", "events", "pages", "saved",
+            "memories", "login", "checkpoint", "help", "privacy", "policies", "home.php",
+            "share", "permalink.php", "story.php", "video.php", "ads", "business",
+        }:
+            return "u:" + seg
+    return None
+
+
+def est_lien_video(url):
+    u = url.strip().lower()
+    if not u.startswith("http"):
+        return False
+    if re.search(r"/reel/\d+", u) or re.search(r"/videos/(?:[^/]+/)?\d+", u):
+        return True
+    return any(x in u for x in (
+        "/watch", "/share/v", "/share/r", "fb.watch", "video.php", "/posts/",
+        "permalink.php", "story.php", "youtu.be/", "youtube.com/watch",
+        "youtube.com/shorts/", "tiktok.com/", "instagram.com/reel/",
+    ))
 
 
 def get_table_phrases_page(cur, page_code):
@@ -110,6 +155,182 @@ def charger_liste_depuis_fichier(chemin):
     return pg, nv, maj
 
 
+def trouver_fichier_rafale(page_code):
+    cible_low = f"r {page_code}.txt".lower()
+    if os.path.isdir("."):
+        for fn in sorted(os.listdir(".")):
+            if os.path.isfile(fn) and fn.lower() == cible_low:
+                return fn
+    if multi_pages == 0 and os.path.isfile("liste.txt"):
+        return "liste.txt"
+    return None
+
+
+def analyser_blocs_rafale(chemin):
+    """Extrait tous les blocs artistes et leurs vidéos depuis r {page}.txt."""
+    if not chemin or not os.path.isfile(chemin):
+        return []
+    with open(chemin, "r", encoding="utf-8-sig", errors="replace") as f:
+        texte = f.read().replace("\r\n", "\n")
+    matches = list(MOTIF_SEPARATEUR_ETOILES.finditer(texte))
+    ignores = {m.lower() for m in MODELES_A_IGNORER}
+    blocs = []
+    for i, m in enumerate(matches):
+        fin = matches[i + 1].start() if (i + 1) < len(matches) else len(texte)
+        lignes = [l.strip() for l in texte[m.end():fin].splitlines() if l.strip()]
+        idx_prem_vid = None
+        videos = []
+        for idx, l in enumerate(lignes):
+            if l.startswith(("#", "📊", "🔍", "📋")) or l.lower() in ignores:
+                continue
+            if est_lien_video(l) or l.lower().endswith(EXTENSIONS_OK):
+                if idx_prem_vid is None:
+                    idx_prem_vid = idx
+                videos.append(l)
+        idx_code_av = None
+        if idx_prem_vid is not None:
+            for j in range(idx_prem_vid - 1, -1, -1):
+                if lignes[j]:
+                    if not lignes[j].lower().startswith("http"):
+                        idx_code_av = j
+                    break
+        nom, lien = "", ""
+        limite = idx_prem_vid if idx_prem_vid is not None else len(lignes)
+        for idx in range(limite):
+            l = lignes[idx]
+            if l.startswith(("#", "📊", "🔍", "📋")) or l.lower() in ignores:
+                continue
+            if idx == idx_code_av and (nom or (idx > 0 and lignes[idx - 1] == "")):
+                continue
+            if l.lower().startswith("http"):
+                if not lien:
+                    lien = l
+            elif not nom:
+                nom = l
+        blocs.append({"nom": nom, "lien": lien, "videos": videos})
+    return blocs
+
+
+def verifier_et_vider_rafale(cur, a_surnom, page_code, nouveaux_artistes, res):
+    """Vérifie que TOUT est cohérent et présent en BD avant de vider r {page}.txt."""
+    chemin_raf = trouver_fichier_rafale(page_code)
+    if not chemin_raf:
+        return "absent", ""
+    if os.path.getsize(chemin_raf) == 0:
+        return "deja_vide", chemin_raf
+
+    # 1. Vérifier qu'il n'y a eu aucune erreur pendant l'importation BD / déplacement
+    raisons = []
+    if res.get("status") != "ok":
+        raisons.append("échec traitement page")
+    if res.get("erreurs_table", 0) > 0:
+        raisons.append(f"{res['erreurs_table']} erreur(s) de table_phrases")
+    if res.get("erreurs_deplacement", 0) > 0:
+        raisons.append(f"{res['erreurs_deplacement']} erreur(s) déplacement vidéo")
+    if bloquer_vidage_si_avertissement == 1:
+        if res.get("doublons_bloques", 0) > 0:
+            raisons.append(f"{res['doublons_bloques']} doublon(s) bloqué(s)")
+        if res.get("conflits_ecriture", 0) > 0:
+            raisons.append(f"{res['conflits_ecriture']} conflit(s) d'écriture")
+        if res.get("pages_differentes", 0) > 0:
+            raisons.append(f"{res['pages_differentes']} page(s) différente(s)")
+
+    if raisons:
+        msg = ", ".join(raisons)
+        print(f"🛡️ [RAFALE NON VIDÉE] {chemin_raf} conservé : {msg}")
+        return "bloque", msg
+
+    # 2. Index réel de bm.db après commit pour contrôle strict
+    profils_bd, noms_bd, cles_vid_bd, fichiers_bd = set(), set(), set(), set()
+    select_noms = "id, nom" + (", COALESCE(surnom, '')" if a_surnom else "") + ", COALESCE(lien_fb, '')"
+    for row in cur.execute(f"SELECT {select_noms} FROM artistes").fetchall():
+        aid, nom_r = row[0], row[1]
+        surnom_r = row[2] if a_surnom else ""
+        lien_r = row[3] if a_surnom else row[2]
+        for val in (aid, nom_r, surnom_r):
+            if val and str(val).strip():
+                noms_bd.add(enlever_accents(str(val)).lower().strip())
+                noms_bd.add(str(val).lower().strip())
+        if lien_r:
+            kp = cle_lien_profil(lien_r)
+            if kp:
+                profils_bd.add(kp)
+
+    for cf, cl in cur.execute("SELECT COALESCE(fichier, ''), COALESCE(lien_contenu, '') FROM contenus").fetchall():
+        if cf and cf.strip():
+            fichiers_bd.add(os.path.basename(cf.strip()).lower())
+        if cl and cl.strip():
+            cles_vid_bd.add(cle_lien_contenu(cl.strip()))
+
+    # 3. Vérifier que chaque entrée attendue depuis nouveaux_artistes est bien en BD
+    manquants_import = []
+    for art in nouveaux_artistes:
+        nom_a = art["nom"].strip()
+        fich_a = os.path.basename(art["fichier"].strip()).lower()
+        lien_c = art.get("lien_contenu", "").strip()
+        cle_c = cle_lien_contenu(lien_c) if lien_c else ""
+        ok_vid = (cle_c and cle_c in cles_vid_bd) or (fich_a and fich_a in fichiers_bd)
+        if not ok_vid:
+            manquants_import.append(f"{nom_a} ({fich_a})")
+    if manquants_import:
+        msg = f"{len(manquants_import)} élément(s) absent(s) de bm.db après commit (ex: {manquants_import[0]})"
+        print(f"🛡️ [RAFALE NON VIDÉE] {chemin_raf} conservé : {msg}")
+        return "bloque", msg
+
+    # 4. Vérifier que r {page}.txt ne contient pas d'artistes/vidéos non encore importés (ex: ajoutés après generer-liste.py)
+    blocs_raf = analyser_blocs_rafale(chemin_raf)
+    manquants_raf = []
+    for b in blocs_raf:
+        nom_b, lien_b, vids_b = b["nom"], b["lien"], b["videos"]
+        if not vids_b:
+            continue
+        kp_b = cle_lien_profil(lien_b) if lien_b else None
+        kn_b = enlever_accents(nom_b).lower().strip() if nom_b else ""
+        id_b = nettoyer_id(nom_b) if nom_b else ""
+        art_ok = bool(
+            (kp_b and kp_b in profils_bd)
+            or (kn_b and kn_b in noms_bd)
+            or (id_b and id_b in noms_bd)
+        )
+        if not art_ok:
+            manquants_raf.append(f"artiste absent BD : {nom_b or lien_b}")
+            continue
+        for v in vids_b:
+            if est_lien_video(v):
+                if cle_lien_contenu(v) not in cles_vid_bd:
+                    manquants_raf.append(f"vidéo absente BD ({nom_b or lien_b}) : {v}")
+            elif os.path.basename(v).lower() not in fichiers_bd:
+                manquants_raf.append(f"média absent BD ({nom_b or lien_b}) : {v}")
+
+    if manquants_raf:
+        msg = f"{len(manquants_raf)} élément(s) de {chemin_raf} non encore en BD (ex: {sans_guillemets(manquants_raf[0])})"
+        print(f"🛡️ [RAFALE NON VIDÉE] {chemin_raf} conservé : {msg}")
+        return "bloque", msg
+
+    # 5. Tout est cohérent -> backup optionnel puis vidage atomique de r {page}.txt
+    try:
+        if backup_rafale_avant_vidage == 1:
+            os.makedirs(DOSSIER_BACKUP_RAFALES, exist_ok=True)
+            horodatage = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            sous_bak = os.path.join(DOSSIER_BACKUP_RAFALES, horodatage)
+            os.makedirs(sous_bak, exist_ok=True)
+            shutil.copy2(chemin_raf, os.path.join(sous_bak, os.path.basename(chemin_raf)))
+
+        tmp = chemin_raf + ".tmp"
+        with open(tmp, "wb") as ft:
+            ft.write(b"")
+            ft.flush()
+        os.replace(tmp, chemin_raf)
+        nb_art_raf = sum(1 for b in blocs_raf if b["videos"])
+        nb_vid_raf = sum(len(b["videos"]) for b in blocs_raf)
+        print(f"🧹 [RAFALE VIDÉE] {chemin_raf} vidé avec succès (vérifié en BD : {nb_art_raf} artiste(s), {nb_vid_raf} vidéo(s)).")
+        return "videe", chemin_raf
+    except Exception as e_vid:
+        msg = f"erreur vidage {chemin_raf} : {e_vid}"
+        print(f"❌ [RAFALE NON VIDÉE] {msg}")
+        return "erreur", msg
+
+
 def traiter_ajout_page(conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd, page_code, nouveaux_artistes, maj_sans_video):
     if not cur.execute("SELECT 1 FROM pages WHERE page_code = ?", (page_code,)).fetchone():
         print(f"❌ La page {page_code} n'existe pas dans la table pages. Lance d'abord ajouter-page.py.")
@@ -124,6 +345,10 @@ def traiter_ajout_page(conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd, page_
             "vids_deplacees": 0,
             "deja_a_jour": 0,
             "doublons_bloques": 0,
+            "erreurs_table": 1,
+            "erreurs_deplacement": 0,
+            "conflits_ecriture": 0,
+            "pages_differentes": 0,
         }
 
     # 0. Avant d'ajouter les nouveaux tout frais, passe les anciens nouveaux (serieux=1, ancien=0) de CETTE page à serieux=0, ancien=0
@@ -171,6 +396,7 @@ def traiter_ajout_page(conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd, page_
     avertissements_conflit_ecriture = []
     ecritures_ajoutees_existants = []
     doublons_liens_bloques = []
+    erreurs_table_phrases = 0
     artistes_stats = {}
     artistes_crees_session = set()
     pv_pp_coches_session = {}
@@ -271,6 +497,7 @@ def traiter_ajout_page(conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd, page_
         table_phrases = get_table_phrases_page(cur, page_effective)
         if not cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_phrases,)).fetchone():
             print(f"❌ La table {table_phrases} (pour {page_effective}) n'existe pas dans bm.db -> vidéo {nom_fichier} ignorée.")
+            erreurs_table_phrases += 1
             continue
 
         cle_l = cle_lien_contenu(lien_contenu) if lien_contenu else ""
@@ -646,7 +873,7 @@ def traiter_ajout_page(conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd, page_
     else:
         print(f"🎉 BILAN [{page_code}] : 0 modification (les {len(deja_a_jour)} artistes étaient déjà 100% à jour dans la BD).")
 
-    return {
+    res = {
         "page": page_code,
         "status": "ok",
         "nouveaux_retires": nb_retires,
@@ -657,7 +884,20 @@ def traiter_ajout_page(conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd, page_
         "vids_deplacees": len(videos_deplacees),
         "deja_a_jour": len(deja_a_jour),
         "doublons_bloques": len(doublons_liens_bloques),
+        "erreurs_table": erreurs_table_phrases,
+        "erreurs_deplacement": len(erreurs_deplacement),
+        "conflits_ecriture": len(set(avertissements_conflit_ecriture)),
+        "pages_differentes": len(set(avertissements_page)),
+        "rafale_statut": "non_demande",
+        "rafale_detail": "",
     }
+
+    if vider_rafale_apres_ajout == 1:
+        st_raf, det_raf = verifier_et_vider_rafale(cur, a_surnom, page_code, nouveaux_artistes, res)
+        res["rafale_statut"] = st_raf
+        res["rafale_detail"] = det_raf
+
+    return res
 
 
 # ===================== INITIALISATION =====================
@@ -712,12 +952,26 @@ if multi_pages == 1:
 
         print("=" * 65)
         print(f"📄 [{idx_pg}/{len(pages_actives)}] Page : {pg} | Fichier : {chemin}\n")
-        pg_lue, nouveaux_art, maj_sv = charger_liste_depuis_fichier(chemin)
+        try:
+            pg_lue, nouveaux_art, maj_sv = charger_liste_depuis_fichier(chemin)
+        except Exception as e_load:
+            print(f"❌ Erreur lecture '{chemin}' : {e_load} (rafale NON vidée).\n")
+            bilans.append({"page": pg, "status": "erreur", "rafale_statut": "bloque", "rafale_detail": str(e_load)})
+            continue
+
         page_eff = pg_lue or pg
-        res = traiter_ajout_page(
-            conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd,
-            page_eff, nouveaux_art, maj_sv
-        )
+        try:
+            res = traiter_ajout_page(
+                conn, cur, cols, a_surnom, a_ecriture, liens_ct_bd,
+                page_eff, nouveaux_art, maj_sv
+            )
+        except Exception as e_tr:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            print(f"❌ Erreur SQL/traitement sur {page_eff} : {e_tr} (rafale NON vidée).\n")
+            res = {"page": page_eff, "status": "erreur", "rafale_statut": "bloque", "rafale_detail": str(e_tr)}
         bilans.append(res)
         print()
 
@@ -730,6 +984,8 @@ if multi_pages == 1:
     tot_ecr = sum(b.get("ecr_ajoutees", 0) for b in bilans if b["status"] == "ok")
     tot_dep = sum(b.get("vids_deplacees", 0) for b in bilans if b["status"] == "ok")
     tot_doub = sum(b.get("doublons_bloques", 0) for b in bilans if b["status"] == "ok")
+    tot_raf_videes = sum(1 for b in bilans if b.get("rafale_statut") == "videe")
+    tot_raf_bloquees = sum(1 for b in bilans if b.get("rafale_statut") in ("bloque", "erreur"))
 
     print("=" * 65)
     print(f"📊 BILAN FINAL MULTI-PAGES ({len(pages_actives)} page(s)) :\n")
@@ -737,18 +993,26 @@ if multi_pages == 1:
         if b["status"] == "skip":
             print(f"  - {b['page']:<6} : ⏭️ {b['fichier']} absent/vide (ignoré)")
         elif b["status"] == "erreur":
-            print(f"  - {b['page']:<6} : ❌ erreur (page introuvable en BD)")
+            print(f"  - {b['page']:<6} : ❌ erreur (rafale non vidée)")
         else:
+            tag_raf = ""
+            if b.get("rafale_statut") == "videe":
+                tag_raf = f" | 🧹 {b['rafale_detail']} vidé"
+            elif b.get("rafale_statut") in ("bloque", "erreur"):
+                tag_raf = f" | 🛡️ rafale NON vidée ({b['rafale_detail']})"
             print(
                 f"  - {b['page']:<6} : {b['nouveaux_retires']} retiré(s) | +{b['art_crees']} nouvel artiste | "
                 f"+{b['vids_ajoutees']} vidéo(s) | +{b['ph_ajoutees']} phrase(s) | "
-                f"{b['deja_a_jour']} déjà à jour"
+                f"{b['deja_a_jour']} déjà à jour{tag_raf}"
             )
     print("-" * 65)
+    info_raf = ""
+    if vider_rafale_apres_ajout == 1:
+        info_raf = f" | {tot_raf_videes} rafale(s) vidée(s)" + (f" | ⚠️ {tot_raf_bloquees} bloquée(s)" if tot_raf_bloquees else "")
     print(
         f"🏁 TOTAL : {tot_ret} ancien(s) nouveau(x) retiré(s) | {tot_art} nouvel(s) artiste(s) | "
         f"{tot_v} vidéo(s) ajoutée(s) | {tot_ph} phrase(s) | {tot_ecr} écriture(s) | "
-        f"{tot_dep} déplacée(s) | {tot_doub} doublon(s) bloqué(s)"
+        f"{tot_dep} déplacée(s) | {tot_doub} doublon(s) bloqué(s){info_raf}"
     )
 
 else:

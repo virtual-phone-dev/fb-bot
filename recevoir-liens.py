@@ -8,7 +8,7 @@ import unicodedata
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 DB_PATH = "bm.db"
-FICHIER_SORTIE = "liens-reels.txt"
+FICHIER_SORTIE = "liens-slam.txt"
 TAILLE_LOT = 5
 HOST = "127.0.0.1"
 PORT = 8765

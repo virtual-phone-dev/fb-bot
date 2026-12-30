@@ -195,3 +195,146 @@ Dossier `bm-tabs-ext` chargé en non empaqueté dans `chrome://extensions` (prof
    
    
    
+   
+   
+   
+Voici un résumé technique complet et prêt à copier-coller pour l’autre IA :
+
+---
+
+# RÉSUMÉ TECHNIQUE — ROBOT PLAYWRIGHT POUR MENTIONS `@artiste` (PROJET "BLUE MUSIC")
+
+## 1. OBJECTIF & CONVENTIONS DE COLLABORATION
+* **But :** créer de **vraies mentions Facebook bleues et cliquables** (`@artiste`) qui notifient les artistes, en pilotant le **vrai Google Chrome** de l’utilisateur (**pas Chromium**) via **Playwright (Python)** connecté en **CDP**.
+* **Environnement :** Windows, console Cmder/CMD, édition dans Notepad++, bases SQLite `bm.db` (production) et `histo.db` (historique).
+* **Règles impératives de collaboration :**
+  * Toujours fournir le **code complet** des scripts modifiés (jamais de morceaux partiels).
+  * Ne pas compacter inutilement le code (quitte à découper proprement en `PARTIE 1/2` + `PARTIE 2/2`).
+  * Demander systématiquement le fichier source complet avant de modifier tout script existant (ex. `robot-publier.py`, etc.).
+  * Variables de configuration simples (`0` / `1`) en haut du script.
+
+---
+
+## 2. POURQUOI LA GRAPH API A ÉTÉ ÉCARTÉE (PREUVE PAR TEST)
+* L’utilisateur avait remarqué la syntaxe interne `@[ID:2048:Nom]` dans l’aperçu *« Sponsorisé (démo) »* sur `https://www.facebook.com/pages/?category=your_pages&ref=bookmarks` :
+  * `@[61579967042783:2048:Nix.créatair.officiel ]`
+  * `@[100090731410187:2048:Lil C Tsieno]`
+* **Explication :** `:2048:` est le format interne de stockage Facebook pour une mention déjà créée via l’éditeur web (pas un paramètre magique API). De plus, les profils personnels/pro (`615...`, `1000...`) ne sont pas taguables via Graph API publique.
+* **Tests effectués avec `tester-tag.py`** (`VERSION = "v27.0"`, `PAGE_CODE = "hfr"` = *Hirondelle France*, `ID_ARTISTE = "108432521641389"` = `BIG GUY 237`, plus test sur propre page `bm` = *Blue Music*) :
+  * `me/permissions` sur le Page token : `[]` *(normal pour un token de Page)*.
+  * **A.** `@[ID]` → FB enregistre `'Test tag A '` *(balise avalée)*.
+  * **B.** `@[ID:2048:BIG GUY 237]` → FB enregistre `'Test tag B BIG GUY 237'`.
+  * **C.** `@[ID:0:BIG GUY 237]` → FB enregistre `'Test tag C BIG GUY 237'`.
+  * **D.** `message_tags` JSON (`type: "page"`) → FB enregistre `'Test tag D BIG GUY 237'`.
+  * **E.** Ta page `bm` `@[bm_id]` → FB enregistre `'Test tag E '`.
+  * **F.** Ta page `bm` `@[bm_id:2048:Blue Music]` → FB enregistre `'Test tag F Blue Music'`.
+  * **Vérification visuelle dans Chrome (B, C, F) :** les noms s’affichent bien, mais en **texte noir simple (ni bleu, ni cliquable)**.
+* **Conclusion définitive :** sur cette app/version, Facebook parse puis retire le tag API même entre tes propres pages → **Playwright sur le vrai Chrome est la seule solution fiable**.
+
+---
+
+## 3. CONFIGURATION DU VRAI CHROME (CHOIX ACTUEL)
+* **Exécutable Chrome sur le PC :**
+  `"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"`
+* **Profil habituel choisi** (pour éviter de se reconnecter et ne pas éveiller les soupçons anti-bot) :
+  **`profil 4`** → dossier réel **`Profile 5`**.
+* **Autres profils connus sur ce PC** *(pour référence)* :
+  `Default -> 'jeff'`, `Profile 1 -> 'lord'`, `Profile 2 -> 'chromeplaywright'`, `Profile 3 -> 'profil2'`, `Profile 4 -> 'Profil 3'`, `Profile 5 -> 'profil 4'`, `Profile 6 -> 'profil5'`, `Profile 7 -> 'Profil 6'`.
+* **Installation Playwright :** `pip install playwright` *(ne pas lancer `playwright install`, inutile pour le vrai Chrome)*.
+* **Lancement de Chrome avec CDP (`9222`)** *(fermer toutes les fenêtres Chrome avant)* :
+  ```cmd
+  "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --profile-directory="Profile 5"
+  ```
+* **Point d’attention Chrome 136+ (non encore vérifié sur ce PC) :**
+  Chrome 136+ bloque `--remote-debugging-port=9222` sur le dossier `User Data` par défaut. Si le port `9222` ne s’ouvre pas au test, vérifier `chrome://version` et prévoir un `--user-data-dir` dédié (ou `Nodriver` / `DrissionPage` / option `chrome://inspect/#remote-debugging` selon la version).
+
+---
+
+## 4. SCHÉMA UTILE DE `bm.db` / `histo.db`
+* **`bm.db` → `pages`** : `(page_code, nom_page, page_id, access_token, table_phrases, pause_jusqua, date_du_post_aime_ta_star)`
+* **`bm.db` → `artistes`** : `(id, page_code, nom, lien_fb, serieux, ancien, surnom, femme, ecriture, ecriture2, ecriture3, mois, revenu, jamais, dernier_contenu_id, derniere_photo_id, likes, dernier_like_date, plus_de_videos, plus_de_photos)`
+  * Note : les colonnes **`ecriture`**, **`ecriture2`**, **`ecriture3`** et **`lien_fb`** existent déjà et serviront à mieux cibler/vérifier les homonymes dans le menu `@` de Facebook.
+* **`histo.db` → `publications`** : `(artiste_id, nom, page_code, date_pub, heure_pub, contenu_id)`.
+
+---
+
+## 5. ÉTAT ACTUEL : SCRIPT POC `test-playwright-tag.py`
+* **Statut :** écrit et livré, **pas encore exécuté/testé par l’utilisateur**.
+* **But de cette v1 ultra-simple :** créer un post sur `hfr` et réussir un **tag bleu** visible (sans publier par défaut, pour motiver et valider le principe).
+* **Paramètres en haut de script :**
+  * `DB_PATH = "bm.db"`, `PAGE_CODE = "hfr"`, `URL_PAGE = ""`
+  * `NOM_ARTISTE = "BIG GUY 237"`, `TEXTE_AVANT = "Des j'aimes svp pour "`, `TEXTE_APRES = " !"`
+  * `CDP_URL = "http://127.0.0.1:9222"`
+  * `AUTO_CLIQUER_TAG = 1` *(1 = clique le meilleur match | 0 = sélection manuelle)*
+  * `PUBLIER_VRAIMENT = 0` *(0 = s’arrête avant Publier pour vérification visuelle | 1 = publie)*
+* **Fonctionnement du POC :**
+  1. Vérifie `http://127.0.0.1:9222/json/version` (`cdp_est_actif()`).
+  2. Lit `nom_page, page_id` de `PAGE_CODE` dans `bm.db` → `https://www.facebook.com/{page_id}`.
+  3. Se connecte via `p.chromium.connect_over_cdp(CDP_URL)` et ouvre un nouvel onglet dans `browser.contexts[0]`.
+  4. Prérequis utilisateur : être **basculé sur la page `hfr`** (et non sur le profil perso) dans Chrome.
+  5. Cherche et clique le bouton *Créer une publication* (regex FR/EN : `exprimez-vous`, `à quoi pensez-vous`, `quoi de neuf`, `créer une publication`, `écrire une publication`, `écrivez quelque chose`, `write something`, `what's on your mind`, `create a post`).
+  6. Localise `div[role="dialog"]` → `div[role="textbox"][contenteditable="true"]`.
+  7. Tape `TEXTE_AVANT` lettre par lettre (`35–85ms`), puis `@` + `NOM_ARTISTE` (`55–110ms`).
+  8. Attend le menu d’autocomplétion global sur `page` *(car Facebook le rend souvent hors du `dialog`)* : `'[role="listbox"] [role="option"]'`, `'ul[role="listbox"] li'`, `'div[role="option"]'`.
+  9. Affiche toutes les suggestions dans la console et sélectionne par priorité : correspondance exacte normalisée (sans accents) → commence par → contient → 1er résultat.
+  10. Clique la suggestion, tape `TEXTE_APRES`, puis attend validation (ou clique `^(publier|post)$` si `PUBLIER_VRAIMENT == 1`).
+
+---
+
+## 6. PROCHAINES ÉTAPES À DÉCIDER APRÈS VALIDATION DU POC
+1. **Tester `test-playwright-tag.py`** (et confirmer si le port `9222` s’ouvre bien sur `Profile 5`).
+2. **Si le DOM ou le port pose souci** : ajuster les sélecteurs FB (ou gérer la restriction Chrome 136+ / bascule auto vers la page `hfr`).
+3. **Définir la version complète** :
+   * Mode cible : **créer le post avec tag**, **modifier un post déjà publié** (`...` → *Modifier*), ou **commenter avec `@artiste`**.
+   * Source de la file d’attente (`bm.db` / `histo.db` / fichier texte) + sauvegarde éventuelle du `post_id` / `permalink_url`.
+   * Gestion des **homonymes** : exploiter `ecriture` / `ecriture2` / `ecriture3` (+ mode **semi-auto** : pause/bip si ambiguïté au lieu de taguer un inconnu).
+   * **Anti-spam Facebook** : frappe humaine aléatoire, pauses entre chaque post (ex. 15–45s), limites par page et par heure.
+   * **Fallback furtif** si jamais Facebook détecte Playwright : `Nodriver` ou `DrissionPage` en CDP sur le même vrai Chrome.
+   
+   
+
+
+Voici le **résumé technique complet et actualisé** de notre session récente, prêt à être copié-collé à l'autre IA. Il couvre l'évolution de l'aspirateur, le tri multi-langues, la gestion des profils Chrome et l'outil de basculement de pages.
+
+---
+
+# RÉSUMÉ TECHNIQUE — BLUE MUSIC (ÉVOLUTIONS RÉCENTES)
+
+## 1. RÈGLES DE COLLABORATION & ENVIRONNEMENT
+* **Règle impérative :** toujours fournir le **code complet** des scripts modifiés (jamais de morceaux partiels). Ne pas compacter inutilement (quitte à livrer en 2 parties `PARTIE 1/2` + `PARTIE 2/2` si le fichier dépasse ~1 000 lignes).
+* **Environnement :** Windows, Python 3, Cmder, SQLite (`bm.db`, `histo.db`), extension Chrome MV3 `bm-tabs-ext` (v1.4) et Tampermonkey.
+
+---
+
+## 2. ÉVOLUTION MAJEURE 1 : `aspirateur-presse-papier.py` (Tri multi-langues et codes par langue)
+* **Objectif :** aspirer des milliers de liens mélangés et les trier instantanément dans des fichiers rafales par langue/variante (`r fr.txt`, `r fr-b.txt`, `r pt.txt`, `r pt-b.txt`, `r es.txt`, `r es-b.txt`, `r en.txt`, `r en-b.txt`, `r mg.txt`), tout en vérifiant les codes phrases dans le fichier de traduction correspondant.
+* **Configuration clé en haut du script :**
+  ```python
+  MODE_TRI_LANGUES = 1
+  LANGUE_DEFAUT = "fr"
+  LANGUES_TRI = ["fr", "fr_b", "pt", "pt_b", "es", "es_b", "en", "en_b", "mg"]
+  MAINTENIR_LANGUE = 0   # 0 = retour auto sur LANGUE_DEFAUT après chaque artiste | 1 = garde la langue choisie
+  ```
+* **Règles de nommage automatiques :**
+  * Fichiers rafales de sortie : `_` remplacé par `-` (ex. `fr_b` → `r fr-b.txt`, `pt` → `r pt.txt`).
+  * Fichiers de codes phrases : cherche **`p <langue>.txt`** (avec un espace, ex. `p mg.txt`, `p pt.txt`, `p es.txt`, `p en.txt`, `p fr.txt`), avec repli sur `p <base>.txt` pour les variantes `*_b`, et repli ultime sur `danse2.txt` pour `fr`.
+* **Fonctionnalités Tkinter & Ergonomie :**
+  * Barre de boutons langues placée **directement au-dessus** de *« Chercher artiste BD ou nouveau nom »*, affichant le compteur en direct pour chaque langue (ex. `fr (12)`, `es (4)`).
+  * Bouton **`🔓 Maintenir langue : OFF` / `🔒 Maintenir langue : ON`**.
+  * **Déplacement dynamique en direct :** si on change de langue (clic bouton ou saisie) avant, pendant ou après la capture d’un artiste, le bloc complet est **déplacé proprement** du fichier d'origine vers le nouveau fichier rafale sans laisser de trace vide.
+  * Compteur global objectif (`total/500`) en haut à droite additionnant le total cumulé de tous les fichiers de `LANGUES_TRI`.
+  * Optimisation performance : cache `(mtime, size)` dans `compter_artistes_avec_videos()` pour ne relire sur disque que les fichiers modifiés (`0,01ms`).
+  * Mise à jour live du label artiste (`_maj_label_artiste_ui()`) sans voler le focus ni reconstruire la fenêtre pendant la saisie du code.
+
+---
+
+## 3. ÉVOLUTION MAJEURE 2 : `gerer-pages.py` (Bascule rapide entre Pages et Profils Chrome)
+* **Problème résolu :** la bascule entre Pages Facebook (*« Expérience des Pages »*) nécessite normalement de cliquer sur le profil, puis *« Voir tous les profils »*, puis la Page. Ouvrir chaque Page à la main sur différents profils Chrome était lourd.
+* **Solution livrée :** un script Tkinter léger (`gerer-pages.py`) indépendant du port de débogage `9222`.
+* **Fonctionnalités :**
+  * Lit la liste des pages et de leurs `page_id` depuis **`bm.db`**.
+  * Détecte automatiquement les **profils Chrome** installés sur le PC (`Default`, `Profile 1`, `Profile 5` alias *profil 4*, etc.).
+  * Permet de choisir le profil Chrome cible dans une liste.
+  * Un double-clic sur n'importe quelle Page (`hfr`, `bmfr`, etc.) lance ou bascule instantanément sur l'URL directe `https://www.facebook.com/{page_id}` dans le profil Chrome sélectionné, de façon naturelle et sans se faire détecter par l'anti-robot.
+  
+  

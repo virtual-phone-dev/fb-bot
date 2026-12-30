@@ -1,8 +1,5 @@
 
-
-
 fais un excellent résumé détaillé de mon projet, je vais le donner a l'autre ia
-
 
 
 fais un excellent résumé détaillé de mon projet, 
@@ -11,7 +8,6 @@ et fais aussi un excellent résumé détaillé de aspirateur-presse-papier.py et
 
 
 fais un resumer de ce quon vient de faire, je vais le donner a lautre ia pour linformer
-
 
 
 
@@ -26,8 +22,15 @@ pourquoi ton fichier a moins de lignes de code que celui que je tavais donner
 pourquoi ton ouvrir-liens.py a moins de lignes de code que mon code que je tai donner
 
 
+traduire malgache
 
 
+
+traduis en malgache
+
+faut me mettre le bouton copier , ou tu met dans le truc du code. comme ca je copie les 2 phrases
+
+mais, tu peux pas mettre les 2 phrases dans un seul truc, comme ca je copie en 1 clic
 
 
 pourquoi ya filtre serieux, ca membrouille, enleve ca et garde juste: ancien = 1
@@ -265,6 +268,60 @@ mettre-pas-serieux-auto.py
 
 
 
+
+
+
+
+
+
+
+mentions 
+
+
+
+
+
+Oui, c’est tout à fait faisable avec ton **vrai Google Chrome** (pas Chromium), et c’est même **la seule vraie solution** pour taguer des **profils personnels** (la Graph API ne le permet pas — `message_tags` ne marche que pour des Pages Facebook avec leur ID exact).
+
+---
+
+### 1. Quel outil choisir avec ton vrai Chrome ?
+* **Playwright (Python) + connexion CDP (`--remote-debugging-port=9222`)** → **meilleur choix** :
+  * Tu lances ton vrai `chrome.exe` (avec un profil dédié dédié au robot — important depuis Chrome 136+ qui demande un `--user-data-dir` séparé pour le port de debug).
+  * Playwright se branche dessus (`connect_over_cdp`) : **vrai Chrome, vrais cookies, vraie session, visuel en direct**.
+  * Il gère très bien les attentes intelligentes (`wait_for_selector`), le clavier lettre par lettre et la lecture de ta base **`bm.db`** (`ecriture`, `ecriture2`, `ecriture3`).
+* **Selenium** → moins intéressant aujourd’hui (plus lent et plus fragile sur le DOM dynamique de Facebook).
+* **Nodriver / DrissionPage** → bonne option de secours en Python si jamais Facebook détecte Playwright, car ils pilotent Chrome via CDP sans injecter de traces classiques.
+* **Bonus (ultra-discret)** : un **mode hybride** (Playwright ouvre le post + clique *Modifier* + tape le texte, et si besoin ton extension/script local suit l’état).
+
+---
+
+### 2. Les 2 vrais pièges de Facebook à anticiper
+1. **L’homonymie dans le menu `@` :**
+   * Quand le robot tape `@NomArtiste`, Facebook affiche une liste déroulante. Si l’artiste a des homonymes ou des faux comptes, cliquer aveuglément sur le 1er résultat taguera la mauvaise personne.
+   * Grâce à **`bm.db`**, tu peux déjà taper `ecriture` / `ecriture2` / `ecriture3` (que tu maintiens déjà !), et **comparer** le texte / lien / sous-titre affiché dans le menu.
+   * En cas de **doute** (plusieurs résultats identiques ou aucun), le robot **s’arrête / bip** et te laisse cliquer au lieu de taguer un inconnu.
+2. **La détection anti-spam Facebook (blocage 368 / checkpoint) :**
+   * Modifier des posts ou commenter avec des `@mentions` à la chaîne est très surveillé par Facebook.
+   * Indispensable : **frappe caractère par caractère** (délai aléatoire humain), **pauses** entre 2 artistes (ex. 15–45s), **limite par page et par heure**, et **jamais** de copier-coller massif.
+
+---
+
+### 3. La meilleure approche pour démarrer sans te brûler
+Commencer en **semi-automatique** (puis automatiser ce qui est sûr à 100 %) :
+1. Le robot lit `histo.db` / `bm.db` (les posts du jour qui ont encore `@` en texte brut).
+2. Il ouvre le post dans ton vrai Chrome, clique sur **Modifier la publication** (ou la zone **Commentaire**).
+3. Il remplace le texte, tape **`@ecriture` lettre par lettre**, ouvre la liste déroulante.
+4. S’il y a **1 correspondance claire et unique** → il clique + enregistre. Sinon → il **te laisse choisir** en 1 clic et passe automatiquement au suivant.
+
+Ça te supprime 90 % du calvaire tout en réduisant drastiquement le risque d’erreur et de blocage.
+
+---
+
+Pour qu’on choisisse exactement la bonne architecture avant de coder :
+1. Les mentions `@artiste` sont à faire **en modifiant la légende d’un post déjà publié**, **en commentaire**, ou **au moment de publier** ?
+2. Tu en as environ **combien par jour / par page** ?
+3. Quand tu le fais à la main aujourd’hui, tu utilises **quel profil Chrome** (ex. `jeff` ou un profil séparé) et est-ce que tu sais **comment reconnaître à coup sûr le bon compte** dans la liste déroulante (nom exact, photo, ville/abonnés, ordre…) ?
 
 
 

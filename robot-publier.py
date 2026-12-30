@@ -19,7 +19,7 @@ attendre_page_lente = 1            # 1 = attend la fin de pause pour finir les p
 
 DB_PATH = "bm.db"
 VERSION = "v27.0"
-RAFALE_NOUVEAUX = 30               # nombre maximum de nouveaux publiés par jour
+RAFALE_NOUVEAUX = 50               # nombre maximum de nouveaux publiés par jour
 VERIFIER_CRENEAU_06H_14H = False   # Mets True pour bloquer en dehors de 06h00 - 14h00
 
 # Fichier des pages actives (les pages à '= 1')
