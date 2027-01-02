@@ -9,13 +9,13 @@ import requests
 
 # ======================= CONFIG PHOTO DE PROFIL =======================
 simulation = 0                   # 1 = affiche uniquement photo, marque/langue et cibles | 0 = change vraiment la photo
-PAGE_A_CHANGER = "tmcd"          # code page utilisé quand publier_dans_toute_les_pages = 0
-publier_dans_toute_les_pages = 0 # 1 = publie dans toutes les pages '= 1' de la marque + langue | 0 = uniquement PAGE_A_CHANGER
+PAGE_A_CHANGER = "tm"          # code page utilisé quand publier_dans_toute_les_pages = 0
+publier_dans_toute_les_pages = 1 # 1 = publie dans toutes les pages '= 1' de la marque + langue | 0 = uniquement PAGE_A_CHANGER
 DOSSIER_IMAGES = r"C:\autres logiciels\image photoshop"
 
-langue = "p_en"                  # ex: "phrases" (fr), "p_pt" (pt), "p_mg" (mg)
+langue = "phrases"                  # ex: "phrases" (fr), "p_pt" (pt), "p_mg" (mg)
 marque = "tm"                    # ex: "bm", "tm"
-NOM_IMAGE = "tm-noel.png"
+NOM_IMAGE = "tm-2027.jpg"
 
 bloquer_doublon_photo = 1        # 1 = empêche de publier 2 fois la même photo sur la même page (SHA-256) | 0 = autorise toujours
 

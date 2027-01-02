@@ -1,30 +1,28 @@
-Voici les **3 résumés techniques complets et actualisés**, prêts à être copiés-collés directement à l'autre IA. Ils intègrent tout l'historique du projet **Blue Music**, l'extension Chrome **`bm-tabs-ext` v1.1**, ainsi que toutes les évolutions et corrections de cette session.
+Voici le **dossier technique complet et actualisé** (en 5 parties), prêt à être copié-collé directement à l'autre IA.
 
 ---
 
 # PARTIE 1 : PROJET "BLUE MUSIC" — RÉSUMÉ ARCHITECTURAL & MÉTIER GLOBAL
 
-## 1. ENVIRONNEMENT & CONVENTIONS
-* **Système d'exploitation :** Windows (scripts Python 3 exécutés en console Cmder/CMD, rapports ouverts dans `notepad.exe`, édition dans Notepad++ avec plugin *Explorer*).
-* **Règle impérative de collaboration :** l'utilisateur demande **toujours le code complet** des scripts modifiés (jamais de morceaux partiels). **Ne pas compacter inutilement** le code (quitte à le livrer en 2 parties propres `PARTIE 1/2` + `PARTIE 2/2` pour éviter toute coupure).
-* **Bases de données (SQLite) :**
-  * `bm.db` (base principale de production).
-  * `histo.db` (historique analytique des publications et carrousels).
-* **API, outils & extensions navigateur :**
-  * **Facebook Graph API `v27.0`** (vidéos chunked `graph-video.facebook.com`, photos/carrousels, changement de photo de profil via `/{page_id}/picture`, gestion des tokens longue durée).
-  * **`yt-dlp`** (cookies Firefox + `curl_cffi` anti-bot Facebook) et **`ffmpeg`**.
-  * **Extension Chrome MV3 `bm-tabs-ext` v1.1** (`manifest.json` + `background.js`, permission `"tabs"`, `host_permissions` sur `127.0.0.1:8767` et `127.0.0.1:8766`) :
-    * Comptage **exact** des onglets Facebook réels (`chrome.tabs.query({})` → `POST 8767/tabs_exact`).
-    * Ouverture silencieuse à droite **en arrière-plan** (`chrome.tabs.create({ url, active: false })` via `GET 8767/cmd_ouvrir` + réponse `/tabs_exact`).
-    * Détection **instantanée** (`< 0,1s`) des reels/vidéos cliqués (`onCreated` / `onUpdated` + `openerTabId` → `POST 8766/video` avec `source: "ext"`).
-  * **Tampermonkey (Chrome)** + serveurs HTTP locaux Python :
-    * `127.0.0.1:8765` (`recevoir-liens.py` — capture de profils).
-    * `127.0.0.1:8766` (`aspirateur-presse-papier.py` — Tampermonkey v1.9).
-    * `127.0.0.1:8767` (`ouvrir-liens.py` — Tampermonkey v1.8 en secours uniquement ; `bm-tabs-ext` v1.1 est le pilote principal).
-* **Conventions de code :**
-  * Variables de configuration simples en haut de script (`0`, `1`, `2`, `3`).
-  * Pilotage multi-pages centralisé : **`liste-pages-mode-parallele.txt`** (`page = 1` active, `= 0` inactive ; pages lentes en haut).
-  * Sorties textuelles et rapports modulaires dans **`sorties_chef/`** (préfixés par le code page).
+## 1. ENVIRONNEMENT & RÈGLES IMPÉRATIVES DE COLLABORATION
+* **OS & Exécution :** Windows, Python 3 en console Cmder/CMD, édition dans Notepad++, rapports dans `notepad.exe`.
+* **Règles impératives de collaboration :**
+  * Toujours fournir le **code complet** des scripts modifiés (jamais de morceaux partiels).
+  * Ne pas compacter inutilement (quitte à découper proprement en `PARTIE 1/2` + `PARTIE 2/2`).
+  * **Toujours demander le fichier source complet** avant de modifier un script dont le code n'a pas été fourni dans la conversation courante.
+  * Variables de configuration simples (`0` / `1`) regroupées en haut de chaque script.
+* **Bases de données SQLite & JSON :**
+  * `bm.db` (production), `histo.db` (historique analytique).
+  * `pages-cookies.json` (cookies `i_user` par profil Chrome et `page_code`, partagé entre `gerer-pages.py` et `mentions-pages.py`).
+  * `aspirateur-memoire.json`, `ouvrir-liens-memoire.json`.
+* **Extension Chrome MV3 `bm-tabs-ext` v1.7** (sans Playwright, sans Puppeteer, sans Node.js, sans port `9222`) :
+  * Permissions : `["tabs", "storage", "scripting", "cookies"]`.
+  * `host_permissions` : `127.0.0.1:8767/*`, `127.0.0.1:8766/*`, `127.0.0.1:8768/*`, `127.0.0.1:8769/*`, `https://*.facebook.com/*`.
+  * À installer en non empaqueté (`chrome://extensions`) sur chaque profil Chrome utilisé (`Default` alias `jeff`, `Profile 5` alias `profil 4`, etc.) ; tous les profils pointent vers le même dossier sur disque.
+* **API & Outils externes :**
+  * Facebook Graph API `v27.0` (publications chunked, photos/carrousels, photo de profil, tokens longue durée).
+  * `yt-dlp` (cookies Firefox + `curl_cffi`) et `ffmpeg`.
+  * Tampermonkey (secours sur `8765` / `8766` / `8767`).
 
 ---
 
@@ -32,309 +30,146 @@ Voici les **3 résumés techniques complets et actualisés**, prêts à être co
 
 ### A. `bm.db`
 * **`pages`** : `(page_code, nom_page, page_id, access_token, table_phrases, pause_jusqua, date_du_post_aime_ta_star)`
-  * `table_phrases` : `'phrases'` (français : `bm`, `bmfr`, `bmbj`, `bmcg`, `bmci`, `bmtd`, `bmcd`, `bmga`, `bmcf`, `bmgn`, `tm`, `tmcg`, `tmci`, `tmfr`, `hfr`...) ; `'p_pt'` (`bmao`...) ; `'p_mg'` (`bmmg`...).
-  * `pause_jusqua` : `JJ-MM-AAAA à HH:MM:SS` (pause forcée page lente ou blocage spam 368).
-  * `date_du_post_aime_ta_star` : `JJ-MM-AAAA` (verrou anti-republication quotidienne).
-* **`artistes`** : `(id, page_code, nom, lien_fb, serieux, ancien, surnom, femme, ecriture, ecriture2, ecriture3, mois, revenu, jamais, dernier_contenu_id, derniere_photo_id, likes, dernier_like_date, plus_de_videos, plus_de_photos)`
-  * Statuts : Fidèle (`serieux=1, ancien=1`), Nouveau (`serieux=1, ancien=0`), Inactif (`serieux=0, ancien=0`), Exclu définitif (`jamais=1`).
-  * Fidélité consécutive : **`likes`** + **`dernier_like_date`**.
-* **`contenus`** : `(id, artiste_id, fichier, nb_fois_publie, lien_contenu)` — médias stockés dans `C:\autres logiciels\blue music\nouveaux`.
-* **`phrases` / `p_pt` / `p_mg`** : `(id, texte, nb_fois_utilisee)` (`@` remplacé dynamiquement par `@nom`).
+  * `table_phrases` : `'phrases'` (FR), `'p_pt'` (PT), `'p_mg'` (MG).
+* **`artistes`** : `(id, page_code, nom, lien_fb, serieux, ancien, surnom, nom_mention, femme, ecriture, ecriture2, ecriture3, mois, revenu, jamais, dernier_contenu_id, derniere_photo_id, likes, dernier_like_date, plus_de_videos, plus_de_photos)`
+  * **`nom_mention`** *(ajoutée via `ajouter-colonne-nom-mention.py`)* : nom court exact à garder en mention bleue sur Facebook après le tag complet (ex. `nom = "Sarah Choisy Chanteuse"`, `nom_mention = "Sarah Choisy"`).
+  * Statuts : Fidèle (`serieux=1, ancien=1`), Nouveau (`serieux=1, ancien=0`), Inactif (`serieux=0, ancien=0`), Exclu (`jamais=1`).
+* **`contenus`** : `(id, artiste_id, fichier, nb_fois_publie, lien_contenu)` — médias dans `C:\autres logiciels\blue music\nouveaux`.
+* **`phrases` / `p_pt` / `p_mg`** : `(id, texte, nb_fois_utilisee)` (`@` remplacé par `@nom`).
 * **`photos_stars`** : `(id, artiste_id, fichier, nb_fois_utilisee)`.
-* **`historique_photos_profil`** : `(id, page_code, image_hash, nom_image, date_pub)` avec `UNIQUE(page_code, image_hash)` (SHA-256 anti-doublon photo de profil).
+* **`historique_photos_profil`** : `(id, page_code, image_hash, nom_image, date_pub)` avec `UNIQUE(page_code, image_hash)`.
 
 ### B. `histo.db`
-* **`publications`** : `(artiste_id, nom, page_code, date_pub, heure_pub, contenu_id)`.
-* **`stars_evenements`** : `(page_code, date_jour, nb_posts, heure_pub)`.
-* **`stars_participants`** : `(page_code, date_jour, artiste_id, nom)`.
+* **`publications`** : `(artiste_id, nom, page_code, date_pub, heure_pub, contenu_id)`
+* **`stars_evenements`** : `(page_code, date_jour, nb_posts, heure_pub)`
+* **`stars_participants`** : `(page_code, date_jour, artiste_id, nom)`
 
 ---
 
-## 3. RÈGLES MÉTIER DU PIPELINE QUOTIDIEN
-* **Règle des 2 Likes consécutifs (`ancien = 1`) :** Jour 1 `0->1`, Jour 2 `1->2`, Jour 3 (`likes >= 2`) → `ancien = 1` et `likes = 3`. Absence/exclus/revenus → reset `likes = 0`, `dernier_like_date = ''`.
-* **Formats rafales (`r {page}.txt` / `liste.txt`) :** en-têtes flexibles `**\nNom\nLienProfil` ou `**\nLienProfil\nNom` (drapeaux optionnels `** pv`, `** pp`), vidéos `code_phrase\nlien_reel` ou `fichier.mp4\n- phrase`.
-* **Sécurité doublon inter-artistes & inter-pages :** lien vidéo déjà présent en BD (tous artistes) ou dans un `r *.txt` bloqué.
+## 3. RÈGLES MÉTIER & ARCHITECTURE COMPLÈTE
 
----
-
-## 4. ÉCOSYSTÈME COMPLET DES SCRIPTS
+* **2 Likes consécutifs (`ancien = 1`) :** Jour 1 `0->1`, Jour 2 `1->2`, Jour 3 (`likes >= 2`) → `ancien = 1`, `likes = 3`. Absence/exclu/revenu → reset `likes = 0`, `dernier_like_date = ''`.
+* **Sécurité doublons :** lien vidéo déjà en BD ou dans un `r *.txt` bloqué inter-artistes et inter-pages.
+* **Pilotage multi-pages :** `liste-pages-mode-parallele.txt`, sorties dans `sorties_chef/`.
 
 ```
 [Navigation Facebook] ──► Tampermonkey v3.2 ──► recevoir-liens.py (8765) ──► liens-reels.txt
-                                                      │
-                                                      ▼
-                                                [Vérif bm.db]
-                                                      │
-[bm-tabs-ext v1.1 (Chrome MV3)] ◄──► ouvrir-liens.py (8767) [comptage exact + ouverture active:false à droite]
-        │
-        └──► (clic vidéo instantané <0,1s, openerTabId) ──► aspirateur-presse-papier.py (8766)
-                                                                 ▲
-                                   Tampermonkey v1.9 (8766) ─────┘ (noms, blocage sync, fermeture profil+reel, retour onglet)
+                                                                                  │
+[bm-tabs-ext v1.7 (Chrome MV3)]                                                   ▼
+  ├──► (8767) ouvrir-liens.py        [comptage exact + ouverture silencieuse à droite]
+  ├──► (8766) aspirateur-presse-papier.py [détection clic reel <0,1s + tri multi-langues]
+  ├──► (8768) gerer-pages.py         [bascule instantanée par cookie i_user + pages-cookies.json]
+  └──► (8769) mentions-pages.py      [vraies mentions bleues @artiste sans Playwright + auto-like]
       │
       ▼
-[r {page}.txt] + aspirateur-memoire.json + aspirateur.txt (transit)
-      ├──► compter-artiste.py / afficher-par-date.py / corriger-phrase.py
-      ├──► generer-liste.py (multi_pages=1) ──► sorties_chef/{page}-liste-artistes*.txt
-      └──► ajouter-artistes.py (multi_pages=1, reset_nouveaux_avant_ajout=1) ──► bm.db
-                                                                                  │
-[Publications & Maintenance]                                                      ▼
+[r *.txt] ──► generer-liste.py / ajouter-artistes.py ──► bm.db
+                                                          │
+[Publications & Maintenance]                              ▼
   ├──► chef.py (nettoyer-rapport → pas-serieux-auto → serieux → mettre-nouveau → bilans)
-  ├──► robot-publier.py (ancien=0/1/2/3, RAFALE_NOUVEAUX=30, pages lentes, page_par_page, 368)
-  ├──► aime-ta-stars.py (carrousels photos avec verrou quotidien)
-  ├──► actualiser-liste-pages.py (sync bm.db → liste-pages-mode-parallele.txt)
-  ├──► generer-token-long.py (short token → Page Access Tokens permanents + pages_manage_metadata)
-  └──► publier-photo-profil.py (changement photo de profil par marque/langue + anti-doublon SHA-256)
+  ├──► robot-publier.py (ancien=0/1/2/3, RAFALE_NOUVEAUX=30, pages lentes, 368)
+  ├──► aime-ta-stars.py / actualiser-liste-pages.py / generer-token-long.py / publier-photo-profil.py
+  └──► ajouter-colonne-nom-mention.py (ajoute artistes.nom_mention dans bm.db)
 ```
 
-> ⚠️ **Note importante pour l'autre IA :** seuls les codes sources complets de `aspirateur-presse-papier.py`, `ouvrir-liens.py`, `bm-tabs-ext` (`manifest.json` + `background.js`), Tampermonkey `8766` v1.9 et Tampermonkey `8767` v1.8 ont été travaillés dans cette session. **Demande toujours le fichier source complet avant de modifier tout autre script** (ex. `robot-publier.py`, `recevoir-liens.py`, `chef.py`, etc.).
-
 ---
 ---
 
-# PARTIE 2 : SCRIPT DÉDIÉ — `aspirateur-presse-papier.py` (+ Tampermonkey v1.9 & `bm-tabs-ext` v1.1)
+# PARTIE 2 : SCRIPT DÉDIÉ — `aspirateur-presse-papier.py`
 
-## 1. MISSION & CONFIGURATION ACTUELLE
-Capturer artistes et vidéos Facebook dans n'importe quel ordre (**Nom → Lien → Vidéos**, **Lien → Nom → Vidéos**, ou **Vidéos d'abord → Transit**), sans `Alt+Tab` ni perte de données.
-* Fichiers : `DB_PATH = "bm.db"`, `FICHIER_CODES_PHRASES = "danse2.txt"`, `FICHIER_SORTIE = "r bmfr.txt"`, `FICHIER_TRANSIT = "aspirateur.txt"`, **`FICHIER_MEMOIRE = "aspirateur-memoire.json"`**.
-* Config clé :
-  * `MODE_EQUILIBRE = 0`, `TABLE_PHRASES_EQUILIBRE = "phrases"`, `PALIER_EQUILIBRE = 10`, `ORDRE_GROUPES_EQUILIBRE = ["bm", "tm"]`, **`OBJECTIF_ARTISTES_JOUR = 500`**.
-  * `une_seule_video = 1`, `BLOQUER_VIDEO_EXISTANTE = 1`, `AUTO_FERMER_ONGLET_COMPLET = 1`, `NB_VIDEOS_FERMER_ONGLET = 3`, `AUTO_NETTOYER_QUAND_QUITTE = 1`, `RESTAURER_SI_RETOUR_ONGLET = 1`, `DUREE_RESTAURATION_SEC = 180`.
-  * `VERIFIER_CODE_DANSE2 = 1`, `VERIFIER_LIEN_BD = 1`, `PORT_AUTO_VISITE = 8766`.
-  * **`INTERVALLE_EVENTS_MS = 40`**, `INTERVALLE_MS = 250`, **`DELAI_ALERTE_TM_SEC = 6.0`**.
-  * `FILTRER_SOURCE_COPIE = 1`, `MODE_FACEBOOK_SEULEMENT = 1`, `TEXTE_BOUTON_JAMAIS = "🚫 jamais"`.
+## 1. MISSION
+Capturer artistes et vidéos Facebook dans n'importe quel ordre (**Nom → Lien → Vidéos**, **Lien → Nom → Vidéos**, **Vidéos d'abord → Transit `aspirateur.txt`**) sans `Alt+Tab` ni perte de données, avec **tri multi-langues en direct** et vérification des codes phrases.
 
-## 2. NOUVEAUTÉS & CORRECTIONS MAJEURES (SESSION ACTUELLE)
-
-### A. Détection vidéo instantanée via `bm-tabs-ext` v1.1 (réglant le délai de 10–20s !)
-* **Problème diagnostiqué :** le log console prouvait que `🎬 [CLIC]` lui-même mettait 10–20s à arriver à cause de la lenteur du JS Facebook / Tampermonkey.
-* **Solution :** `bm-tabs-ext/background.js` v1.1 écoute `chrome.tabs.onCreated` / `onUpdated` (processus natif Chrome, non bloqué par le JS Facebook), récupère l'URL du profil d'origine via `openerTabId` (ou `dernierUrlParTab` en navigation SPA), et envoie immédiatement **`POST http://127.0.0.1:8766/video`** avec `source: "ext"` (`< 0,1s` avant même le chargement du reel !).
-* **Anti-doublon silencieux :** si Tampermonkey envoie ensuite un `/video` tardif (`source != "ext"`) pour la même vidéo (`cle_v`) déjà active via `"ext"` depuis `< 25s`, Python retourne silencieusement `{"ok": True, "saved": False, "deja_active": True}` sans voler le focus ni afficher de double toast.
-* **Anti-double rebuild UI :** `_enregistrer_video_auto()` appelle `_enregistrer_visite_auto(..., afficher_ui=False)` pour ne reconstruire Tkinter qu'**une seule fois** par clic.
-
-### B. Alerte visuelle live connexion Tampermonkey `8766`
-* `self.dernier_signal_tm_ts` est mis à jour sur toute requête Tampermonkey (`/ping`, `/liens_existants`, `/cmd`, `/visite`, `/onglet`, `/quitte`, et `/video` avec `source != "ext"`). Les requêtes `source == "ext"` mettent à jour `self.dernier_signal_ext_ts` séparément pour ne jamais masquer un Tampermonkey éteint.
-* En haut à droite : badge live **`🟢 TM`** / **`🔴 TM`**.
-* Si muet `> DELAI_ALERTE_TM_SEC` (`6s`) : bandeau orange affiché dynamiquement au-dessus de la ligne artiste : **`⚠️ Tampermonkey 8766 inactif — Active-le & recharge la page (F5) !`** (se cache automatiquement dès que TM répond, mis à jour 1×/s dans `_boucle_events()` sans reconstruire la fenêtre).
-
-### C. Mémoire persistante `aspirateur-memoire.json`
-* `self.corbeille_videos_sans_code` n'est plus uniquement en RAM : elle est persistée atomiquement dans **`aspirateur-memoire.json`** (timestamps **`time.time()`** compatibles redémarrage, verrou **`self._lock_corbeille = threading.RLock()`**, rechargée dans `__init__`, sauvegardée aussi dans `_quitter()` avec `sauver_corbeille=True`).
-* Liaison automatique du vrai onglet du reel (`self.video_active_reel_tab_id` + `self.video_active_url_reel` via `_lier_onglet_reel_si_nouveau()`), gérant même les redirections `/share/r/...` → `/reel/...`.
-
-### D. Fermeture auto des onglets PROFIL **ET** REEL (`self.tabs_reels`)
-* **Bug corrigé :** l'ancien `_traiter_quitte_onglet()` ne connaissait que `self.tabs_profils`, donc les onglets `/reel/...` quittés ne se fermaient plus !
-* **Désormais :**
-  * `self.tabs_reels` mémorise `{reel_tab_id: {nom, lien, info_bd, video_url, cle_video, fichier_sortie, hwnd}}`.
-  * En secours (même après redémarrage Python), `/quitte` sur un lien vidéo appelle **`chercher_video_dans_rafales(cle_v)`** sur tous les `r *.txt`.
-  * Si l'artiste a déjà `len(avec_code) >= seuil_fermer` (`1` si `une_seule_video = 1`), Python renvoie **`fermer_onglet: True`** → Tampermonkey ferme aussi l'onglet reel !
-  * Protégé par les 3 verrous (pas Notepad++/CMD, même fenêtre Chrome, pas dans les `2,5s` après un clic vidéo).
-
-### E. Ordre exact au retour sur N'IMPORTE quel lien Reel (`/onglet` ou `/cmd?focus=1`)
-1. **Déjà dans `bm.db`** → **NE restaure PAS** dans Tkinter, signale juste (`🚫 Déjà en BD (...) — non restaurée`).
-2. **Déjà dans un `r *.txt`** → **restaure la vidéo + son artiste + bascule sur ce fichier `r {page}.txt`** + bannière d'alerte `⚠️ DÉJÀ DANS r xxx.txt (code: ...)` (`focus_code=False` si déjà codée, `True` si sans code).
-3. **Déjà dans `aspirateur.txt` (transit)** → restaure la vidéo + signale.
-4. **Présente dans `aspirateur-memoire.json`** → restaure artiste + vidéo + réécrit dans le fichier si absent + `focus_code=True`.
-* **Anti-spam** via `self._dernier_reel_traite_key` et `self._dernier_cmd_restore`. Retry automatique `220ms` si Windows n'a pas encore rendu le focus à Chrome.
-
-### F. Optimisations de performance Python
-* **Boucle dédiée `_boucle_events()` à `40ms`** (séparée de `_boucle_clipboard()` à `250ms`) → réaction quasi instantanée aux clics.
-* Cache `self._cache_liens_bd` construit une seule fois au chargement BD.
-* Cache `self._cache_obj_total` (4s, invalidé à chaque écriture/suppression/changement de mode).
-* `_rafraichir_liens_rafales(en_arriere_plan=True)` dans un thread daemon après les écritures disque pour ne jamais figer Tkinter.
-* Suppression des appels `os.fsync()` bloquants sur Windows (garde l'écriture atomique `.tmp` + `flush()` + `os.replace()`).
-* Correction de `maj_code_en_memoire()` : met à jour le code directement dans `videos_existantes_bloc` s'il s'y trouve (évite de dupliquer dans `self.videos`).
-
-## 3. FONCTIONS EXISTANTES PRÉSERVÉES
-* Surveillance presse-papier Win32 (`ctypes`), filtrage strict source Facebook (`GetClipboardOwner()` + fenêtre active + `titre_est_facebook()`), focus OS 64-bit safe, toasts `WS_EX_NOACTIVATE`.
-* Compteur global d'objectif (`total/500`, couleurs rouge/orange/bleu/vert), mode équilibré manuel par `table_phrases`, mode transit (`aspirateur.txt`), mode 1 vidéo avec remplacement sécurisé, autosave `350ms` (`danse2.txt`), bouton `🚫 jamais` (`UPDATE`/`INSERT jamais=1` en BD + retrait `r *.txt` + fermeture onglet).
-* **Tampermonkey v1.9 (`8766`) :** `visibilitychange` + `window.focus` + détection SPA sur URLs vidéo pour appeler `/onglet`, debounce `200ms`, et toast Chrome `♻️` quand `data.restaure === true`. *(Optionnel : ajout du toast rouge Chrome sur `data.deja_bd` si souhaité en v2.0.)*
-
----
----
-
-# PARTIE 3 : SCRIPT DÉDIÉ — `ouvrir-liens.py` (+ `bm-tabs-ext` v1.1 & Tampermonkey v1.8)
-
-## 1. MISSION & CONFIGURATION ACTUELLE
-Ouvrir automatiquement et de façon contrôlée les profils artistes depuis `liens-reels.txt` (`MODE = 2`) ou `afficher-par-date` (`MODE = 1`) dans le vrai profil Chrome (`PROFIL_CHROME = "jeff"`, qui correspond au dossier `Default`), tout en filtrant les artistes déjà en BD, `jamais=1`, ou déjà présents dans les fichiers rafales `r *.txt`.
-* Fichiers : `FICHIER_LIENS_REELS = "liens-reels.txt"`, `FICHIER_MEMOIRE = "ouvrir-liens-memoire.json"` (persistant uniquement en `MODE = 1`), `DB_PATH = "bm.db"`, `DOSSIER_SORTIES = "sorties_chef"`.
-* Config clé :
-  * **`MODE_TEMPS = 1`** (ouvre en fonction du temps, `INTERVALLE_OUVERTURE_SEC = 10`, `NB_OUVERTURE_PAR_CYCLE = 1`), basculable en mode seuil (`MODE_TEMPS = 0`, `SEUIL_OUVERTURE = 3`, `NB_A_OUVRIR_ENSUITE = 2`).
-  * **`OUVRIR_EN_ARRIERE_PLAN = 1`** (ouvre silencieusement à droite via `bm-tabs-ext` sans jamais projeter l'utilisateur sur le nouvel onglet ni voler son focus).
-  * `NB_OUVERTURE_DEPART = 4`, **`MAX_ONGLETS_OUVERTS = 3`** (modifiable en direct dans la popup).
-  * **`EXPIRER_PAR_SILENCE = 0`** (sécurité anti-dépassement : ne libère jamais un onglet sur simple silence).
-  * `DELAI_SCAN_DEPART_SEC = 2.0`, **`DELAI_ALERTE_EXT_SEC = 6.0`**, **`TTL_ATTENTE_EXACT_SEC = 25.0`**.
-  * `artiste_deja_en_bd = 0`, `ouvrir_onglet_reels = 1`, `ouvrir_onglet_photos = 0`, `ouvrir_automatique = 1`, `FILTRER_JAMAIS_BD = 1`, `FILTRER_DEJA_PRIS_RAFALES = 1`, `PORT_SUIVI_ONGLETS = 8767`, `POSITION_BAS_GAUCHE = 1`.
-
-## 2. ARCHITECTURE `bm-tabs-ext` v1.1 (EXTENSION CHROME MV3)
-Dossier `bm-tabs-ext` chargé en non empaqueté dans `chrome://extensions` (profil `jeff`) :
-* **`manifest.json` :** MV3, `permissions: ["tabs"]`, `host_permissions: ["http://127.0.0.1:8767/*", "http://127.0.0.1:8766/*"]`, `background.service_worker: "background.js"`.
-* **`background.js` :**
-  * **Vers `ouvrir-liens.py` (`8767`) :**
-    * Sur `onCreated`, `onRemoved`, `onActivated`, `onUpdated` (debounce `120ms`) et toutes les `2000ms` : `chrome.tabs.query({})` filtre tous les onglets Facebook (`pendingUrl || url`) et envoie **`POST /tabs_exact`** (`{ count, tabs: [{id, url}] }`).
-    * Récupère les URLs à ouvrir soit dans la réponse de `/tabs_exact` (`data.ouvrir_urls`), soit via **`GET /cmd_ouvrir`** toutes les `600ms`.
-    * Les ouvre avec **`chrome.tabs.create({ url, active: false, windowId })`** → l'onglet apparaît **tout à droite dans Chrome**, charge immédiatement, et **l'écran ne bouge jamais**.
-  * **Vers `aspirateur-presse-papier.py` (`8766`) :**
-    * Sur `onCreated` et `onUpdated(info.url)` : détecte les vidéos/reels individuels (`extraireVideoPropre`, exclut les listes `/artiste/reels/`), déduplique `10s`, récupère `profil_url` via `prevUrl` ou `chrome.tabs.get(openerTabId)`, et envoie **`POST /video`** avec `source: "ext"` et `tab_id: "ext_<tabId>"` en `< 0,1s`.
-
-## 3. PROBLÈMES RÉSOLUS & GARANTIES ACTUELLES
-1. **Plus jamais de blocage à `5/5` ou de dépassement `6/3` par Tampermonkey :**
-   * Auparavant, les onglets Facebook lents mettaient `> 25s` à charger et les onglets actifs/cachés figeaient `> 10s / 75s`, causant des expirations `[ATTENTE]` et `[SILENCE]` qui ouvraient en boucle.
-   * **Résolu à 100 % par `bm-tabs-ext` v1.1** (`chrome.tabs.query({})` lit le vrai nombre instantané même si l'onglet charge ou est figé par Memory Saver).
-   * En secours, **Tampermonkey v1.8 (`8767`)** corrige aussi le bug de clonage `sessionStorage` (ne réutilise `TAB_ID` que sur `reload` / `back_forward`, sinon génère un `TAB_ID` unique).
-2. **Plus jamais de double ouverture `[TEMPS BG]` + `[TEMPS]` :**
-   * **Bug corrigé :** quand `bm-tabs-ext` dépassait `6s` sans ping (mise en veille brève MV3), `_ouvrir_urls()` basculait par erreur sur `subprocess.Popen` alors que `LUNA` attendait encore en file, et `TTL_ATTENTE_EXACT_SEC = 10s` purgeait `LUNA` → `LUNA` + `Jeanne` s'ouvraient toutes les deux (`4/3`).
-   * **Corrigé :** dès que `extension_exacte_active == True` et `OUVRIR_EN_ARRIERE_PLAN == 1`, Python **ne bascule plus jamais** sur `subprocess.Popen` ; il garde les URLs dans `self.urls_a_ouvrir_ext` (dédupliquées), les compte dans `_detail_compteur()` et `_cles_actives()`, ne purge jamais `en_attente_chargement` tant que l'URL est encore en file, et utilise `TTL_ATTENTE_EXACT_SEC = 25.0`.
-3. **Alerte live connexion Chrome dans l'interface Tkinter :**
-   * Badge en haut à droite : **`🟢 EXT`** (`bm-tabs-ext` active `< 6s`) / **`🟡 TM`** (secours Tampermonkey seul) / **`🔴 EXT`** (inactive).
-   * Bandeau orange dynamique en haut si `bm-tabs-ext` est inactive (`⚠️ bm-tabs-ext inactive ...` ou `⚠️ Extension bm-tabs-ext / TM inactif — Recharge l'extension (chrome://extensions) ou F5 !`), mis à jour 1×/s.
-4. **Ergonomie complète préservée :**
-   * Boutons `Reels` / `Photos` / `Normal`, toggle `⏱️ Temps` / `📡 Détect`, toggle `🟢 Activé` / `🔴 Désactivé`.
-   * Réglages live : `Dép`, `Seuil≤`, `Ouv+`, `Max`, `Intervalle(s)`, `Par cycle`.
-   * Sélecteurs de profil Chrome, rafale en cours, fichier source, vue des artistes sautés (autre `r *.txt`), navigation par lots + raccourcis clavier (`←`, `→`, `Entrée`, `s`, `p`, `r`, `Home`, `End`), `🧹 Sync`, `🗑️ Reset mém`, `⚡ +1`.
-   * **Comportement normal à connaître :** quand `MAX_ONGLETS_OUVERTS = 3` et que 3 profils sont ouverts, si l'utilisateur clique un reel à la main (4e onglet Facebook), `bm-tabs-ext` affiche `4/3` et bloque toute nouvelle ouverture automatique jusqu'au retour sous `3`.
-   
-   
-   
-   
-   
-   
-   
-Voici un résumé technique complet et prêt à copier-coller pour l’autre IA :
-
----
-
-# RÉSUMÉ TECHNIQUE — ROBOT PLAYWRIGHT POUR MENTIONS `@artiste` (PROJET "BLUE MUSIC")
-
-## 1. OBJECTIF & CONVENTIONS DE COLLABORATION
-* **But :** créer de **vraies mentions Facebook bleues et cliquables** (`@artiste`) qui notifient les artistes, en pilotant le **vrai Google Chrome** de l’utilisateur (**pas Chromium**) via **Playwright (Python)** connecté en **CDP**.
-* **Environnement :** Windows, console Cmder/CMD, édition dans Notepad++, bases SQLite `bm.db` (production) et `histo.db` (historique).
-* **Règles impératives de collaboration :**
-  * Toujours fournir le **code complet** des scripts modifiés (jamais de morceaux partiels).
-  * Ne pas compacter inutilement le code (quitte à découper proprement en `PARTIE 1/2` + `PARTIE 2/2`).
-  * Demander systématiquement le fichier source complet avant de modifier tout script existant (ex. `robot-publier.py`, etc.).
-  * Variables de configuration simples (`0` / `1`) en haut du script.
-
----
-
-## 2. POURQUOI LA GRAPH API A ÉTÉ ÉCARTÉE (PREUVE PAR TEST)
-* L’utilisateur avait remarqué la syntaxe interne `@[ID:2048:Nom]` dans l’aperçu *« Sponsorisé (démo) »* sur `https://www.facebook.com/pages/?category=your_pages&ref=bookmarks` :
-  * `@[61579967042783:2048:Nix.créatair.officiel ]`
-  * `@[100090731410187:2048:Lil C Tsieno]`
-* **Explication :** `:2048:` est le format interne de stockage Facebook pour une mention déjà créée via l’éditeur web (pas un paramètre magique API). De plus, les profils personnels/pro (`615...`, `1000...`) ne sont pas taguables via Graph API publique.
-* **Tests effectués avec `tester-tag.py`** (`VERSION = "v27.0"`, `PAGE_CODE = "hfr"` = *Hirondelle France*, `ID_ARTISTE = "108432521641389"` = `BIG GUY 237`, plus test sur propre page `bm` = *Blue Music*) :
-  * `me/permissions` sur le Page token : `[]` *(normal pour un token de Page)*.
-  * **A.** `@[ID]` → FB enregistre `'Test tag A '` *(balise avalée)*.
-  * **B.** `@[ID:2048:BIG GUY 237]` → FB enregistre `'Test tag B BIG GUY 237'`.
-  * **C.** `@[ID:0:BIG GUY 237]` → FB enregistre `'Test tag C BIG GUY 237'`.
-  * **D.** `message_tags` JSON (`type: "page"`) → FB enregistre `'Test tag D BIG GUY 237'`.
-  * **E.** Ta page `bm` `@[bm_id]` → FB enregistre `'Test tag E '`.
-  * **F.** Ta page `bm` `@[bm_id:2048:Blue Music]` → FB enregistre `'Test tag F Blue Music'`.
-  * **Vérification visuelle dans Chrome (B, C, F) :** les noms s’affichent bien, mais en **texte noir simple (ni bleu, ni cliquable)**.
-* **Conclusion définitive :** sur cette app/version, Facebook parse puis retire le tag API même entre tes propres pages → **Playwright sur le vrai Chrome est la seule solution fiable**.
-
----
-
-## 3. CONFIGURATION DU VRAI CHROME (CHOIX ACTUEL)
-* **Exécutable Chrome sur le PC :**
-  `"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"`
-* **Profil habituel choisi** (pour éviter de se reconnecter et ne pas éveiller les soupçons anti-bot) :
-  **`profil 4`** → dossier réel **`Profile 5`**.
-* **Autres profils connus sur ce PC** *(pour référence)* :
-  `Default -> 'jeff'`, `Profile 1 -> 'lord'`, `Profile 2 -> 'chromeplaywright'`, `Profile 3 -> 'profil2'`, `Profile 4 -> 'Profil 3'`, `Profile 5 -> 'profil 4'`, `Profile 6 -> 'profil5'`, `Profile 7 -> 'Profil 6'`.
-* **Installation Playwright :** `pip install playwright` *(ne pas lancer `playwright install`, inutile pour le vrai Chrome)*.
-* **Lancement de Chrome avec CDP (`9222`)** *(fermer toutes les fenêtres Chrome avant)* :
-  ```cmd
-  "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --profile-directory="Profile 5"
-  ```
-* **Point d’attention Chrome 136+ (non encore vérifié sur ce PC) :**
-  Chrome 136+ bloque `--remote-debugging-port=9222` sur le dossier `User Data` par défaut. Si le port `9222` ne s’ouvre pas au test, vérifier `chrome://version` et prévoir un `--user-data-dir` dédié (ou `Nodriver` / `DrissionPage` / option `chrome://inspect/#remote-debugging` selon la version).
-
----
-
-## 4. SCHÉMA UTILE DE `bm.db` / `histo.db`
-* **`bm.db` → `pages`** : `(page_code, nom_page, page_id, access_token, table_phrases, pause_jusqua, date_du_post_aime_ta_star)`
-* **`bm.db` → `artistes`** : `(id, page_code, nom, lien_fb, serieux, ancien, surnom, femme, ecriture, ecriture2, ecriture3, mois, revenu, jamais, dernier_contenu_id, derniere_photo_id, likes, dernier_like_date, plus_de_videos, plus_de_photos)`
-  * Note : les colonnes **`ecriture`**, **`ecriture2`**, **`ecriture3`** et **`lien_fb`** existent déjà et serviront à mieux cibler/vérifier les homonymes dans le menu `@` de Facebook.
-* **`histo.db` → `publications`** : `(artiste_id, nom, page_code, date_pub, heure_pub, contenu_id)`.
-
----
-
-## 5. ÉTAT ACTUEL : SCRIPT POC `test-playwright-tag.py`
-* **Statut :** écrit et livré, **pas encore exécuté/testé par l’utilisateur**.
-* **But de cette v1 ultra-simple :** créer un post sur `hfr` et réussir un **tag bleu** visible (sans publier par défaut, pour motiver et valider le principe).
-* **Paramètres en haut de script :**
-  * `DB_PATH = "bm.db"`, `PAGE_CODE = "hfr"`, `URL_PAGE = ""`
-  * `NOM_ARTISTE = "BIG GUY 237"`, `TEXTE_AVANT = "Des j'aimes svp pour "`, `TEXTE_APRES = " !"`
-  * `CDP_URL = "http://127.0.0.1:9222"`
-  * `AUTO_CLIQUER_TAG = 1` *(1 = clique le meilleur match | 0 = sélection manuelle)*
-  * `PUBLIER_VRAIMENT = 0` *(0 = s’arrête avant Publier pour vérification visuelle | 1 = publie)*
-* **Fonctionnement du POC :**
-  1. Vérifie `http://127.0.0.1:9222/json/version` (`cdp_est_actif()`).
-  2. Lit `nom_page, page_id` de `PAGE_CODE` dans `bm.db` → `https://www.facebook.com/{page_id}`.
-  3. Se connecte via `p.chromium.connect_over_cdp(CDP_URL)` et ouvre un nouvel onglet dans `browser.contexts[0]`.
-  4. Prérequis utilisateur : être **basculé sur la page `hfr`** (et non sur le profil perso) dans Chrome.
-  5. Cherche et clique le bouton *Créer une publication* (regex FR/EN : `exprimez-vous`, `à quoi pensez-vous`, `quoi de neuf`, `créer une publication`, `écrire une publication`, `écrivez quelque chose`, `write something`, `what's on your mind`, `create a post`).
-  6. Localise `div[role="dialog"]` → `div[role="textbox"][contenteditable="true"]`.
-  7. Tape `TEXTE_AVANT` lettre par lettre (`35–85ms`), puis `@` + `NOM_ARTISTE` (`55–110ms`).
-  8. Attend le menu d’autocomplétion global sur `page` *(car Facebook le rend souvent hors du `dialog`)* : `'[role="listbox"] [role="option"]'`, `'ul[role="listbox"] li'`, `'div[role="option"]'`.
-  9. Affiche toutes les suggestions dans la console et sélectionne par priorité : correspondance exacte normalisée (sans accents) → commence par → contient → 1er résultat.
-  10. Clique la suggestion, tape `TEXTE_APRES`, puis attend validation (ou clique `^(publier|post)$` si `PUBLIER_VRAIMENT == 1`).
-
----
-
-## 6. PROCHAINES ÉTAPES À DÉCIDER APRÈS VALIDATION DU POC
-1. **Tester `test-playwright-tag.py`** (et confirmer si le port `9222` s’ouvre bien sur `Profile 5`).
-2. **Si le DOM ou le port pose souci** : ajuster les sélecteurs FB (ou gérer la restriction Chrome 136+ / bascule auto vers la page `hfr`).
-3. **Définir la version complète** :
-   * Mode cible : **créer le post avec tag**, **modifier un post déjà publié** (`...` → *Modifier*), ou **commenter avec `@artiste`**.
-   * Source de la file d’attente (`bm.db` / `histo.db` / fichier texte) + sauvegarde éventuelle du `post_id` / `permalink_url`.
-   * Gestion des **homonymes** : exploiter `ecriture` / `ecriture2` / `ecriture3` (+ mode **semi-auto** : pause/bip si ambiguïté au lieu de taguer un inconnu).
-   * **Anti-spam Facebook** : frappe humaine aléatoire, pauses entre chaque post (ex. 15–45s), limites par page et par heure.
-   * **Fallback furtif** si jamais Facebook détecte Playwright : `Nodriver` ou `DrissionPage` en CDP sur le même vrai Chrome.
-   
-   
-
-
-Voici le **résumé technique complet et actualisé** de notre session récente, prêt à être copié-collé à l'autre IA. Il couvre l'évolution de l'aspirateur, le tri multi-langues, la gestion des profils Chrome et l'outil de basculement de pages.
-
----
-
-# RÉSUMÉ TECHNIQUE — BLUE MUSIC (ÉVOLUTIONS RÉCENTES)
-
-## 1. RÈGLES DE COLLABORATION & ENVIRONNEMENT
-* **Règle impérative :** toujours fournir le **code complet** des scripts modifiés (jamais de morceaux partiels). Ne pas compacter inutilement (quitte à livrer en 2 parties `PARTIE 1/2` + `PARTIE 2/2` si le fichier dépasse ~1 000 lignes).
-* **Environnement :** Windows, Python 3, Cmder, SQLite (`bm.db`, `histo.db`), extension Chrome MV3 `bm-tabs-ext` (v1.4) et Tampermonkey.
-
----
-
-## 2. ÉVOLUTION MAJEURE 1 : `aspirateur-presse-papier.py` (Tri multi-langues et codes par langue)
-* **Objectif :** aspirer des milliers de liens mélangés et les trier instantanément dans des fichiers rafales par langue/variante (`r fr.txt`, `r fr-b.txt`, `r pt.txt`, `r pt-b.txt`, `r es.txt`, `r es-b.txt`, `r en.txt`, `r en-b.txt`, `r mg.txt`), tout en vérifiant les codes phrases dans le fichier de traduction correspondant.
-* **Configuration clé en haut du script :**
-  ```python
-  MODE_TRI_LANGUES = 1
-  LANGUE_DEFAUT = "fr"
-  LANGUES_TRI = ["fr", "fr_b", "pt", "pt_b", "es", "es_b", "en", "en_b", "mg"]
-  MAINTENIR_LANGUE = 0   # 0 = retour auto sur LANGUE_DEFAUT après chaque artiste | 1 = garde la langue choisie
-  ```
-* **Règles de nommage automatiques :**
+## 2. CONFIGURATION CLÉ
+* `DB_PATH = "bm.db"`, `FICHIER_TRANSIT = "aspirateur.txt"`, `FICHIER_MEMOIRE = "aspirateur-memoire.json"`, `PORT_AUTO_VISITE = 8766`.
+* **Tri multi-langues :**
+  * `MODE_TRI_LANGUES = 1`, `LANGUE_DEFAUT = "fr"`, `LANGUES_TRI = ["fr", "fr_b", "pt", "pt_b", "es", "es_b", "en", "en_b", "mg"]`, `MAINTENIR_LANGUE = 0` (`0` = retour auto sur `LANGUE_DEFAUT` après chaque artiste | `1` = garde la langue choisie).
   * Fichiers rafales de sortie : `_` remplacé par `-` (ex. `fr_b` → `r fr-b.txt`, `pt` → `r pt.txt`).
-  * Fichiers de codes phrases : cherche **`p <langue>.txt`** (avec un espace, ex. `p mg.txt`, `p pt.txt`, `p es.txt`, `p en.txt`, `p fr.txt`), avec repli sur `p <base>.txt` pour les variantes `*_b`, et repli ultime sur `danse2.txt` pour `fr`.
-* **Fonctionnalités Tkinter & Ergonomie :**
-  * Barre de boutons langues placée **directement au-dessus** de *« Chercher artiste BD ou nouveau nom »*, affichant le compteur en direct pour chaque langue (ex. `fr (12)`, `es (4)`).
-  * Bouton **`🔓 Maintenir langue : OFF` / `🔒 Maintenir langue : ON`**.
-  * **Déplacement dynamique en direct :** si on change de langue (clic bouton ou saisie) avant, pendant ou après la capture d’un artiste, le bloc complet est **déplacé proprement** du fichier d'origine vers le nouveau fichier rafale sans laisser de trace vide.
-  * Compteur global objectif (`total/500`) en haut à droite additionnant le total cumulé de tous les fichiers de `LANGUES_TRI`.
-  * Optimisation performance : cache `(mtime, size)` dans `compter_artistes_avec_videos()` pour ne relire sur disque que les fichiers modifiés (`0,01ms`).
-  * Mise à jour live du label artiste (`_maj_label_artiste_ui()`) sans voler le focus ni reconstruire la fenêtre pendant la saisie du code.
+  * Fichiers de codes phrases : cherche **`p <langue>.txt`** (ex. `p mg.txt`, `p pt.txt`), repli sur `p <base>.txt` pour `*_b`, repli ultime `danse2.txt` pour `fr`.
+* **Comportement :** `OBJECTIF_ARTISTES_JOUR = 500`, `une_seule_video = 1`, `BLOQUER_VIDEO_EXISTANTE = 1`, `AUTO_FERMER_ONGLET_COMPLET = 1`, `AUTO_NETTOYER_QUAND_QUITTE = 1`, `RESTAURER_SI_RETOUR_ONGLET = 1` (`180s`), `INTERVALLE_EVENTS_MS = 40`, `INTERVALLE_MS = 250`, `DELAI_ALERTE_TM_SEC = 6.0`.
+
+## 3. FONCTIONNEMENT & OPTIMISATIONS ACTUELLES
+* **Détection vidéo instantanée (`< 0,1s`) via `bm-tabs-ext` :** `POST 8766/video` (`source: "ext"`) récupère aussi l'URL du profil d'origine via `openerTabId` ; anti-doublon silencieux si Tampermonkey v1.9 renvoie ensuite un `/video` tardif (`< 25s`).
+* **Barre de tri multi-langues Tkinter :** boutons placés au-dessus de la recherche BD avec compteur live par langue + bouton `🔓/🔒 Maintenir langue` ; si on change de langue en cours de capture, **déplace proprement le bloc complet** de l'ancien fichier `r *.txt` vers le nouveau.
+* **Mémoire persistante (`aspirateur-memoire.json`) :** sauvegarde atomique (`.tmp` + `os.replace`) avec verrou `RLock`. Au retour sur un reel (`/onglet` ou `/cmd?focus=1`), vérifie dans l'ordre : `bm.db` (non restaurée) → `r *.txt` (restaure + bascule dessus + alerte) → `aspirateur.txt` → `aspirateur-memoire.json`.
+* **Fermeture auto profil ET reel (`self.tabs_reels`) :** protégée par les 3 verrous (pas Notepad++/CMD, même fenêtre Chrome, pas dans les `2,5s` après clic vidéo).
+* **Alerte live Tampermonkey (`🟢 TM` / `🔴 TM`)** + bandeau orange si muet `> 6s`.
+* **Performance :** boucle événements à `40ms`, cache `(mtime, size)` dans `compter_artistes_avec_videos()`, cache `_cache_liens_bd` et `_cache_obj_total` (4s), rafraîchissement des rafales en thread daemon.
 
 ---
+---
 
-## 3. ÉVOLUTION MAJEURE 2 : `gerer-pages.py` (Bascule rapide entre Pages et Profils Chrome)
-* **Problème résolu :** la bascule entre Pages Facebook (*« Expérience des Pages »*) nécessite normalement de cliquer sur le profil, puis *« Voir tous les profils »*, puis la Page. Ouvrir chaque Page à la main sur différents profils Chrome était lourd.
-* **Solution livrée :** un script Tkinter léger (`gerer-pages.py`) indépendant du port de débogage `9222`.
-* **Fonctionnalités :**
-  * Lit la liste des pages et de leurs `page_id` depuis **`bm.db`**.
-  * Détecte automatiquement les **profils Chrome** installés sur le PC (`Default`, `Profile 1`, `Profile 5` alias *profil 4*, etc.).
-  * Permet de choisir le profil Chrome cible dans une liste.
-  * Un double-clic sur n'importe quelle Page (`hfr`, `bmfr`, etc.) lance ou bascule instantanément sur l'URL directe `https://www.facebook.com/{page_id}` dans le profil Chrome sélectionné, de façon naturelle et sans se faire détecter par l'anti-robot.
-  
-  
+# PARTIE 3 : SCRIPT DÉDIÉ — `ouvrir-liens.py`
+
+## 1. MISSION
+Ouvrir automatiquement et de manière contrôlée les profils artistes depuis `liens-reels.txt` (`MODE = 2`) ou `afficher-par-date` (`MODE = 1`) dans le vrai profil Chrome choisi (`PROFIL_CHROME`), en ignorant ceux déjà présents en `bm.db`, marqués `jamais=1`, ou déjà pris dans un `r *.txt`.
+
+## 2. CONFIGURATION CLÉ
+* `PORT_SUIVI_ONGLETS = 8767`, `FICHIER_MEMOIRE = "ouvrir-liens-memoire.json"` (persistant en `MODE = 1`).
+* `MODE_TEMPS = 1` (`INTERVALLE_OUVERTURE_SEC = 10`, `NB_OUVERTURE_PAR_CYCLE = 1`) ou mode seuil (`MODE_TEMPS = 0`, `SEUIL_OUVERTURE = 3`, `NB_A_OUVRIR_ENSUITE = 2`).
+* `OUVRIR_EN_ARRIERE_PLAN = 1` (via `bm-tabs-ext` : `chrome.tabs.create({ active: false })` tout à droite sans voler le focus).
+* `NB_OUVERTURE_DEPART = 4`, `MAX_ONGLETS_OUVERTS = 3`, `EXPIRER_PAR_SILENCE = 0`, `DELAI_ALERTE_EXT_SEC = 6.0`, `TTL_ATTENTE_EXACT_SEC = 25.0`.
+
+## 3. FONCTIONNEMENT & GARANTIES ACTUELLES
+* **Comptage exact & liaison multi-profils :** `bm-tabs-ext` interroge `chrome.tabs.query({})` (immunisé contre les onglets lents ou gelés par Memory Saver) et envoie `POST 8767/tabs_exact` (`ext_id`, `profil`, `count`, `tabs`), tout en récupérant les URLs via `GET 8767/cmd_ouvrir` (`200ms`). Liaison par profil via `8767/bind?profil=...`.
+* **Zéro double ouverture :** tant que `extension_exacte_active == True` et `OUVRIR_EN_ARRIERE_PLAN == 1`, ne bascule plus jamais sur `subprocess.Popen` ; les URLs en attente restent dédupliquées dans `urls_a_ouvrir_ext` et comptées dans `_detail_compteur()`.
+* **Interface & ergonomie :** badge live `🟢 EXT` / `🟡 TM` / `🔴 EXT` + bandeau orange si inactive ; boutons `Reels`/`Photos`/`Normal`, `⏱️ Temps`/`📡 Détect`, `🟢 Activé`/`🔴 Désactivé`, réglages live (`Dép`, `Seuil≤`, `Ouv+`, `Max`, `Intervalle`, `Par cycle`), vue des sautés, raccourcis clavier (`←`, `→`, `Entrée`, `s`, `p`, `r`, `Home`, `End`), `🧹 Sync`, `🗑️ Reset mém`, `⚡ +1`.
+
+---
+---
+
+# PARTIE 4 : SCRIPT DÉDIÉ — `gerer-pages.py` (+ module `8768` dans `bm-tabs-ext`)
+
+## 1. MISSION & PRINCIPE TECHNIQUE
+Basculer **instantanément (< 0,3 s)** d'une Page Facebook à une autre (et revenir sur le profil personnel) **sans Playwright ni port `9222`**, sur n'importe quel profil Chrome (`Default`, `Profile 5`, etc.).
+* **Mécanisme Facebook exploité :** `c_user` et `xs`/`datr`/`sb`/`fr` ne sont **jamais touchés** (aucune déconnexion ni checkpoint). Seul le cookie **`i_user`** (qui identifie la Page active dans l'Expérience des Pages) est sauvegardé par `(profil_chrome, page_code)` dans **`pages-cookies.json`**, puis posé/supprimé via `chrome.cookies` dans `bm-tabs-ext`.
+
+## 2. CONFIGURATION & INTERFACE (`gerer-pages.py` — Port `8768`)
+* `DB_PATH = "bm.db"`, `FICHIER_COOKIES = "pages-cookies.json"`, `PORT_SERVER = 8768`.
+* `MODE_OUVERTURE_COOKIE = 1` → envoie vers `https://www.facebook.com/profile.php?id={i_user}` (zéro redirection depuis l'ancien `page_id` API ; `Perso` envoie sur `https://www.facebook.com/`).
+* `ECRASER_ONGLET_FB = 0` (`0` = ouvre toujours un **nouvel onglet** | `1` = écrase **uniquement l'onglet affiché devant l'utilisateur**, jamais un onglet en arrière-plan).
+* `ICONE_SAUVE = "✓"`, `ICONE_NON_SAUVE = "⚠"`, `AUTO_SAUVER_APRES_BASCULE = 1`.
+* **UI épurée :** sélecteur de profil Chrome (`Local State`), badge `🟢 EXT` / `⚪ EXT`, `🔄`, filtre de recherche, liste colorée (`✓` vert `(ACTIF)`, `✓` blanc sauvé, `⚠` orange `(non sauvé)`), case `Écraser l'onglet ouvert`, bouton unique **`⚡ Basculer`** (+ double-clic + touche `Entrée` globale sur `self.root`), **`👤 Perso`**, **`💾 Sauver`**.
+
+## 3. WORKFLOW INTELLIGENT
+* **Auto-liaison transparente :** si le profil Chrome sélectionné n'est pas encore lié (`bm_profil_dir`), Python ouvre `http://127.0.0.1:8768/bind?profil=...` en arrière-plan (< 0,5 s) et enchaîne l'action automatiquement (aucun bouton manuel `Lier`).
+* **Si Page déjà sauvegardée :** pose `i_user` via `chrome.cookies.set()` et ouvre `profile.php?id={i_user}`.
+* **Si Page jamais sauvegardée (1re fois auto) :**
+  1. Supprime `i_user` (`clear_cookie` → retour Perso instantané) et ouvre `https://www.facebook.com/{page_id}#bm_switch={token}`.
+  2. `bm-tabs-ext` attend que l'onglet quitte l'ancienne URL (en mode `Écraser`), injecte `scriptBasculeDansPage` dès `0,8 s` (même si `status === "loading"`), et clique sur **`Bascule` / `Basculer`** (avec fallback menu profil → `Voir tous les profils` → nom exact).
+  3. **`bm_bascule_clicked` → `POST 8768/bascule_clicked` débloque la sauvegarde** *(jamais de sauvegarde avant le clic !)* ; `auto_done` sauvegarde **1 seule fois** le nouvel `i_user` dans `pages-cookies.json` (avec sécurité anti-collision inter-pages et filet live `2 s` après clic si `i_user` arrive après coup).
+* **Toast persistant dans Chrome :** mémorisé `8 s` (`toastPersistants`) pour se réafficher automatiquement si Facebook recharge l'onglet juste après la sauvegarde.
+
+---
+---
+
+# PARTIE 5 : SCRIPT DÉDIÉ — `mentions-pages.py` (+ `ajouter-colonne-nom-mention.py` & module `8769` dans `bm-tabs-ext`)
+
+## 1. MISSION & CONFIGURATION (`mentions-pages.py` — Port `8769`)
+Convertir les mentions brutes `@artiste` déjà publiées sur une Page Facebook (ciblée par `PAGE_CODE = "bmfr"`) en **vraies mentions bleues cliquables Lexical** (et raccourcir les mots superflus via `nom_mention`), **sans Playwright ni port `9222`**, avec **validation manuelle obligatoire avant toute sauvegarde** et **auto-like optionnel**.
+* Config : `PAGE_CODE = "bmfr"`, `PORT_SERVER = 8769`, `UTILISER_SURNOM_COMME_MENTION = 0` (`0` = `nom_mention` seul | `1` = repli sur `surnom`), `LIKER_APRES_ENREGISTREMENT = 1`, `AUTO_RELOAD_BD = 1` (`1 s` sur signature `mtime/size`), `ARTISTE_CIBLE = ""`, `TEXTE_RECHERCHE_POST = ""`.
+* Partage `pages-cookies.json` avec `gerer-pages.py` (ouvre instantanément `bmfr` si sauvé, sinon bascule auto + sauvegarde `i_user`).
+
+## 2. PIPELINE TECHNIQUE PROUVÉ EN PRODUCTION
+1. **Détection & contournement scroll infini Facebook :**
+   * Ferme toute modale d'édition résiduelle avant un nouveau scan (`⏭ Post suivant`).
+   * Vérifie les blocus/checkpoints (`checkpoint`, `login`, `temporairement bloqué`, `action bloquée`...) → arrêt immédiat.
+   * Scanne `[data-ad-preview="message"], [data-ad-comet-preview="message"]` (car `bmfr` en `profile.php?id=...` ne met pas les posts dans `[role="article"]`).
+   * Déplie **`Voir plus` / `See more`** avant d'analyser le texte (`WeakSet` anti-double clic).
+   * Extrait les mentions `@...` **hors balises `<a href>`** en croisant avec `artistes` de `bm.db` (`nom`, `ecriture`, `ecriture2`, `ecriture3` + `nom_mention`).
+   * **Rebond anti-blocage scroll :** si `scrollY` reste figé (`< 40 px`), remonte (`-650 px` / `-1100 px`, `550 ms`) puis redescend en bas pour forcer Facebook à libérer les posts suivants (`16` tentatives).
+2. **Ouverture stricte de l'éditeur :**
+   * Marque la carte du post (`data-bm-post-cible="1"`), ouvre son bouton `...`, et clique strictement dans `[role="menu"] [role="menuitem"]` sur **`Modifier la publication` / `Edit post`** *(évite les boutons `Modifier` de la section Bio/À propos)*.
+3. **Conversion en vraie mention bleue Lexical :**
+   * Localise le nœud texte brut (`TreeWalker` hors `<a>`), le supprime, puis tape `@nom` **uniquement via `document.execCommand("insertText", false, ch)` natif** *(sans `InputEvent` synthétique en doublon qui désynchronisait Lexical)*.
+   * Attend le menu `@` (`+600 ms` pour laisser charger toutes les options, jusqu'à `20` suggestions loguées). Match strictement s'il est unique (exact `nom`/`ecriture*` → `nom_mention` → `startsWith` → `includes`).
+   * Sélectionne l'option via `choix.click()` → `inner.click()` → `ArrowDown + Enter`.
+   * **Vérification structurelle obligatoire (`mentionEstCommitee`) :** confirme que `@` brut a disparu **ET** que Lexical a bien inséré **`<span spellcheck="false" data-lexical-text="true">...</span>`**. Sinon, bloque `Backspace` et laisse `✓ Valider & Enregistrer` désactivé.
+4. **Raccourcissement automatique (`nom_mention`) & bouton `🔁 Refaire mention` :**
+   * Re-vérifie `nom_mention` dans `bm.db` même via le nom officiel retourné par Facebook (tolère les fautes dans le `@` d'origine).
+   * Place le curseur à la fin exacte du `span[spellcheck="false"][data-lexical-text="true"]` et envoie **`keydown` `Backspace`** *(en premier, pour que Lexical supprime le mot entier et garde le bleu, plutôt que `execCommand("delete")` qui effaçait 1 lettre)*, avec vérification `resteBleu === true` après chaque mot.
+   * **Bouton `🔁 Refaire mention`** : permet de modifier `nom_mention` directement dans `bm.db` pendant que la modale est ouverte, recharger auto la BD, et raccourcir immédiatement la mention bleue déjà dans la modale sans la fermer.
+5. **Validation humaine & Auto-like post-sauvegarde :**
+   * Ne clique **jamais** `Enregistrer` automatiquement.
+   * Quand l'utilisateur clique **`✓ Valider & Enregistrer`** (`save_edit`), attend `2,2 s` que la modale se ferme, retrouve `[data-bm-post-cible="1"]`, vérifie l'état du bouton `J'aime` dans la barre d'actions du post (évite les commentaires et vérifie `aria-pressed` / `Supprimer J'aime` / réactions) et **like uniquement s'il ne l'était pas déjà**.
+
+> ⚠️ **Rappel pour l'autre IA :** seuls les codes complets de `bm-tabs-ext` (`manifest.json` v1.7 + `background.js`), `gerer-pages.py`, `mentions-pages.py` et `ajouter-colonne-nom-mention.py` ont été travaillés dans cette session. **Demande toujours le fichier source complet avant de modifier `aspirateur-presse-papier.py`, `ouvrir-liens.py`, `robot-publier.py`, `chef.py`, etc.**

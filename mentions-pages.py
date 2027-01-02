@@ -1,5 +1,3 @@
-
-
 import json
 import os
 import queue
@@ -17,23 +15,43 @@ from urllib.parse import parse_qs, quote, urlparse
 # ======================= CONFIG =======================
 DB_PATH = "bm.db"
 FICHIER_COOKIES = "pages-cookies.json"
-PAGE_CODE = "bmfr"
+PAGE_CODE = "bmcd"               # page sélectionnée par défaut au démarrage
 PORT_SERVER = 8769
 LARGEUR_POPUP = 520
 POSITION_BAS_GAUCHE = 1
 CHROME_PATH = ""
 
+# Icônes de la liste (comme dans gerer-pages.py)
+ICONE_SAUVE = "✓"
+ICONE_NON_SAUVE = "⚠"
+
+# 0 = ouvre toujours un nouvel onglet (recommandé) | 1 = écrase l'onglet ouvert
+ECRASER_ONGLET_FB = 0
+
 # 0 = utilise uniquement la colonne nom_mention (recommandé)
 # 1 = si nom_mention est vide, utilise la colonne surnom en secours
 UTILISER_SURNOM_COMME_MENTION = 0
 
-# Laisse vide "" pour détection auto sur le post
-ARTISTE_CIBLE = ""
-TEXTE_RECHERCHE_POST = ""
+# 1 = après avoir validé et enregistré la mention, like le post s'il n'est pas déjà liké
+LIKER_APRES_ENREGISTREMENT = 1
+
+# Tolérance pour reconnaître un homonyme grâce au nombre d'abonnés (ex: 345 vs 794)
+MARGE_FOLLOWERS_PCT = 15
+MARGE_FOLLOWERS_MIN = 30
+
+# --- Réglages de scroll / recherche de posts ---
+SCROLL_MAX_SANS_PROGRES = 25      # nb max d'essais consécutifs sans nouveau post ni avance (0 = illimité)
+SCROLL_LIMITE_GLOBALE = 250       # plafond global de scans de sécurité (0 = illimité)
+SCROLL_PAS_PX = 1000              # pixels descendus à chaque scroll
+SCROLL_DELAI_MS = 1000            # attente après chaque scroll normal (en ms)
+SCROLL_DELAI_REBOND_MS = 1800     # attente après rebond quand FB bloque (en ms)
+
+AUTO_RELOAD_BD = 1               # 1 = recharge bm.db automatiquement quand tu le modifies
+DELAI_CHECK_BD_SEC = 1.0         # intervalle de vérification mtime/size de bm.db
 
 DELAI_ALERTE_EXT_SEC = 5.0
 DELAI_TIMEOUT_BIND_SEC = 10.0
-DELAI_TIMEOUT_ACTION_SEC = 45.0
+DELAI_TIMEOUT_ACTION_SEC = 180.0 # rafraîchi automatiquement tant que l'extension envoie des logs de scroll
 AUTO_SAUVER_COOKIE = 1
 # ======================================================
 
@@ -50,6 +68,18 @@ META_COOKIE_DEFAUT = {
 def raccourcir(texte, max_len=42):
     s = str(texte or "").replace("\r", " ").replace("\n", " ").strip()
     return (s[:max_len - 3] + "...") if len(s) > max_len else s
+
+
+def signature_fichier_bd(db_path=DB_PATH):
+    """Signature légère (mtime, size) sur bm.db et bm.db-wal (si WAL actif)."""
+    parts = []
+    for p in (db_path, f"{db_path}-wal"):
+        try:
+            st = os.stat(p)
+            parts.append((p, st.st_mtime_ns, st.st_size))
+        except OSError:
+            parts.append((p, 0, 0))
+    return tuple(parts)
 
 
 def trouver_chrome():
@@ -106,24 +136,55 @@ def lister_profils_chrome():
     return profils if profils else [("Default", "Default")]
 
 
-def assurer_colonne_nom_mention(db_path=DB_PATH):
+def assurer_colonnes_bd(db_path=DB_PATH):
     if not os.path.isfile(db_path):
         return
     try:
         conn = sqlite3.connect(db_path, timeout=2.0)
         cur = conn.cursor()
         cols = {c[1] for c in cur.execute("PRAGMA table_info(artistes)").fetchall()}
+        modif = False
         if "nom" in cols and "nom_mention" not in cols:
             cur.execute("ALTER TABLE artistes ADD COLUMN nom_mention TEXT DEFAULT ''")
+            modif = True
+            print("🗄️ Colonne 'nom_mention' ajoutée automatiquement à 'artistes'.")
+        if "nom" in cols and "nb_followers" not in cols:
+            cur.execute("ALTER TABLE artistes ADD COLUMN nb_followers INTEGER DEFAULT 0")
+            modif = True
+            print("🗄️ Colonne 'nb_followers' ajoutée automatiquement à 'artistes'.")
+        if modif:
             conn.commit()
-            print("🗄️ Colonne 'nom_mention' ajoutée automatiquement à la table 'artistes'.")
         conn.close()
     except Exception as e:
-        print(f"⚠️ Erreur ajout colonne nom_mention : {e}")
+        print(f"⚠️ Erreur ajout colonnes BD : {e}")
+
+
+def charger_toutes_pages_bd(db_path=DB_PATH):
+    """Retourne toutes les pages de bm.db : [{'code', 'nom', 'id'}, ...]."""
+    pages = []
+    if not os.path.isfile(db_path):
+        return pages
+    try:
+        conn = sqlite3.connect(db_path, timeout=2.0)
+        rows = conn.execute(
+            "SELECT page_code, nom_page, page_id FROM pages ORDER BY LOWER(page_code) ASC"
+        ).fetchall()
+        conn.close()
+        for code, nom, pid in rows:
+            c = str(code or "").strip()
+            if c:
+                pages.append({
+                    "code": c,
+                    "nom": str(nom or "").strip(),
+                    "id": str(pid or "").strip(),
+                })
+    except Exception as e:
+        print(f"⚠️ Erreur lecture liste pages '{db_path}' : {e}")
+    return pages
 
 
 def charger_page_et_artistes(page_code=PAGE_CODE, db_path=DB_PATH):
-    assurer_colonne_nom_mention(db_path)
+    assurer_colonnes_bd(db_path)
     page_info = None
     artistes = []
     if not os.path.isfile(db_path):
@@ -150,18 +211,24 @@ def charger_page_et_artistes(page_code=PAGE_CODE, db_path=DB_PATH):
             c_e3 = "ecriture3" if "ecriture3" in cols else "''"
             c_surnom = "surnom" if "surnom" in cols else "''"
             c_nm = "nom_mention" if "nom_mention" in cols else "''"
+            c_lien = "lien_fb" if "lien_fb" in cols else "''"
+            c_foll = "nb_followers" if "nb_followers" in cols else "0"
             rows = cur.execute(
-                f"SELECT {c_id}, nom, {c_e1}, {c_e2}, {c_e3}, {c_surnom}, {c_nm} "
+                f"SELECT {c_id}, nom, {c_e1}, {c_e2}, {c_e3}, {c_surnom}, {c_nm}, {c_lien}, {c_foll} "
                 "FROM artistes WHERE LOWER(page_code) = LOWER(?)",
                 (page_code.strip(),),
             ).fetchall()
-            for aid, nom, e1, e2, e3, surnom, nm in rows:
+            for aid, nom, e1, e2, e3, surnom, nm, lien, foll in rows:
                 n = str(nom or "").strip()
                 if not n:
                     continue
                 nm_val = str(nm or "").strip()
                 if not nm_val and UTILISER_SURNOM_COMME_MENTION == 1:
                     nm_val = str(surnom or "").strip()
+                try:
+                    nb_f = int(foll or 0)
+                except Exception:
+                    nb_f = 0
                 artistes.append({
                     "id": aid,
                     "nom": n,
@@ -169,6 +236,8 @@ def charger_page_et_artistes(page_code=PAGE_CODE, db_path=DB_PATH):
                     "ecriture2": str(e2 or "").strip(),
                     "ecriture3": str(e3 or "").strip(),
                     "nom_mention": nm_val,
+                    "lien_fb": str(lien or "").strip(),
+                    "nb_followers": nb_f,
                 })
             artistes.sort(key=lambda a: len(a["nom"]), reverse=True)
         conn.close()
@@ -177,35 +246,33 @@ def charger_page_et_artistes(page_code=PAGE_CODE, db_path=DB_PATH):
     return page_info, artistes
 
 
-def sauver_nom_mention_bd(page_code, artiste_id, nom_artiste, nom_mention, db_path=DB_PATH):
-    assurer_colonne_nom_mention(db_path)
+def sauver_followers_bd(page_code, artiste_id, nom, nb_followers, db_path=DB_PATH):
+    assurer_colonnes_bd(db_path)
     if not os.path.isfile(db_path):
-        return False, "Base bm.db introuvable."
-    nm = str(nom_mention or "").strip()
+        return False
     try:
+        nb = int(nb_followers or 0)
+        if nb <= 0:
+            return False
         conn = sqlite3.connect(db_path, timeout=2.0)
         cur = conn.cursor()
         if artiste_id is not None:
-            cur.execute("UPDATE artistes SET nom_mention = ? WHERE id = ?", (nm, artiste_id))
-            nb = cur.rowcount
+            cur.execute("UPDATE artistes SET nb_followers = ? WHERE id = ?", (nb, artiste_id))
         else:
-            n = str(nom_artiste or "").strip()
-            if not n:
-                conn.close()
-                return False, "Aucun artiste identifié (renseigne 'Artiste cible' ou lance un scan)."
-            cur.execute(
-                "UPDATE artistes SET nom_mention = ? "
-                "WHERE LOWER(page_code) = LOWER(?) AND (LOWER(nom) = LOWER(?) OR LOWER(ecriture) = LOWER(?) OR LOWER(ecriture2) = LOWER(?) OR LOWER(ecriture3) = LOWER(?))",
-                (nm, page_code, n, n, n, n),
-            )
-            nb = cur.rowcount
+            n = str(nom or "").strip()
+            if n:
+                cur.execute(
+                    "UPDATE artistes SET nb_followers = ? "
+                    "WHERE LOWER(page_code) = LOWER(?) AND (LOWER(nom) = LOWER(?) OR LOWER(ecriture) = LOWER(?) OR LOWER(ecriture2) = LOWER(?) OR LOWER(ecriture3) = LOWER(?))",
+                    (nb, page_code, n, n, n, n),
+                )
         conn.commit()
+        ok = cur.rowcount > 0
         conn.close()
-        if nb > 0:
-            return True, f"nom_mention='{nm}' sauvé en BD ({nb} ligne)."
-        return False, f"Artiste '{nom_artiste}' introuvable dans {page_code} (bm.db)."
+        return ok
     except Exception as e:
-        return False, f"Erreur SQL : {e}"
+        print(f"⚠️ Erreur sauvegarde nb_followers : {e}")
+        return False
 
 
 def charger_cookies_json(chemin=FICHIER_COOKIES):
@@ -235,7 +302,6 @@ def sauver_cookies_json(data, chemin=FICHIER_COOKIES):
 class MentionsPagesApp:
     def __init__(self):
         self.root = tk.Tk()
-        self.root.title(f"Mentions @{PAGE_CODE} — Test sécurisé")
         self.root.configure(bg="#18181b")
         self.root.resizable(False, False)
         self.root.attributes("-topmost", True)
@@ -243,17 +309,25 @@ class MentionsPagesApp:
         self.chrome_exe = trouver_chrome()
         self.profils = lister_profils_chrome()
         self.profil_actif = self.profils[0][0] if self.profils else "Default"
-        self.page_info, self.artistes = charger_page_et_artistes(PAGE_CODE)
+
+        self.pages_liste = charger_toutes_pages_bd(DB_PATH)
+        self.pages_filtrees = list(self.pages_liste)
+        self.page_code_actif = PAGE_CODE.strip()
+        self.page_info, self.artistes = charger_page_et_artistes(self.page_code_actif)
+        if not self.page_info and self.pages_liste:
+            self.page_code_actif = self.pages_liste[0]["code"]
+            self.page_info, self.artistes = charger_page_et_artistes(self.page_code_actif)
+
+        self.root.title(f"Mentions @{self.page_code_actif} — Test sécurisé")
+        self._db_sig = signature_fichier_bd(DB_PATH)
+        self._dernier_check_bd = time.time()
         self.cookies_db = charger_cookies_json()
 
-        self.artiste_var = tk.StringVar(value=ARTISTE_CIBLE)
-        self.filtre_post_var = tk.StringVar(value=TEXTE_RECHERCHE_POST)
-        self.nom_mention_var = tk.StringVar(value="")
+        self.filtre_page_var = tk.StringVar(value="")
+        self.ecraser_var = tk.IntVar(value=ECRASER_ONGLET_FB)
+        self.liker_var = tk.IntVar(value=LIKER_APRES_ENREGISTREMENT)
 
-        self.dernier_artiste_id = None
-        self.dernier_artiste_nom = ""
-
-        self.msg_statut = "Prêt. Aucune modification ne sera enregistrée sans ton clic."
+        self.msg_statut = "Sélectionne une Page puis clique Ouvrir (ou double-clic / Entrée)."
         self.coul_statut = "#d4d4d8"
 
         self._lock = threading.Lock()
@@ -263,12 +337,14 @@ class MentionsPagesApp:
         self.etape_en_cours = None
         self.pret_validation = False
         self.ext_etait_actif = None
+        self.i_user_affiche = None
 
         self.queue_events = queue.Queue()
         self.http_server = None
         self.lbl_badge_ext = None
         self.lbl_info_page = None
         self.lbl_statut = None
+        self.listbox = None
         self.btn_valider = None
         self.btn_annuler = None
         self.btn_lancer = None
@@ -277,6 +353,98 @@ class MentionsPagesApp:
         self._afficher_vue_principale()
         self.root.after(200, self._boucle_events)
         self.root.protocol("WM_DELETE_WINDOW", self._quitter)
+
+    def _nb_nom_mention(self):
+        return sum(1 for a in self.artistes if a.get("nom_mention"))
+
+    def _nb_cookies_sauves(self, profil_dir):
+        bloc = self.cookies_db.get(profil_dir, {}) or {}
+        return sum(1 for ck in bloc.values() if isinstance(ck, dict) and str(ck.get("i_user", "")).strip())
+
+    def _selectionner_page_par_code(self, code):
+        c = str(code or "").strip()
+        if not c or c.lower() == self.page_code_actif.lower():
+            return
+        self.page_code_actif = c
+        self.pret_validation = False
+        self._activer_boutons_validation(False)
+        self.page_info, self.artistes = charger_page_et_artistes(self.page_code_actif)
+        self._db_sig = signature_fichier_bd(DB_PATH)
+        self._maj_info_page()
+
+    def _page_selectionnee(self):
+        if self.listbox is None or not self.listbox.winfo_exists():
+            return None
+        sel = self.listbox.curselection()
+        if sel and 0 <= sel[0] < len(self.pages_filtrees):
+            return self.pages_filtrees[sel[0]]
+        return None
+
+    def _rafraichir_liste_pages(self, garder_selection=True):
+        if self.listbox is None or not self.listbox.winfo_exists():
+            return
+        code_avant = self.page_code_actif
+        if garder_selection:
+            pg = self._page_selectionnee()
+            if pg:
+                code_avant = pg["code"]
+
+        q = self.filtre_page_var.get().strip().lower()
+        if q:
+            self.pages_filtrees = [
+                p for p in self.pages_liste
+                if q in p["code"].lower() or q in p["nom"].lower() or q in p["id"].lower()
+            ]
+        else:
+            self.pages_filtrees = list(self.pages_liste)
+
+        _, ext_info = self._trouver_ext_pour_profil(self.profil_actif)
+        i_user_live = str((ext_info or {}).get("i_user", "")).strip()
+
+        self.listbox.delete(0, tk.END)
+        idx_sel = 0
+        for i, p in enumerate(self.pages_filtrees):
+            ck = self._cookie_page(self.profil_actif, p["code"])
+            est_active = False
+            est_sauvee = False
+            if ck:
+                est_sauvee = True
+                icone = ICONE_SAUVE
+                if i_user_live and str(ck.get("i_user", "")).strip() == i_user_live:
+                    suffixe = "  (ACTIF)"
+                    est_active = True
+                else:
+                    suffixe = ""
+            else:
+                icone = ICONE_NON_SAUVE
+                suffixe = "  (non sauvé)"
+            self.listbox.insert(tk.END, f"{icone} [{p['code']}]  {p['nom']}{suffixe}")
+            if est_active:
+                self.listbox.itemconfig(i, fg="#86efac")
+            elif not est_sauvee:
+                self.listbox.itemconfig(i, fg="#fdba74")
+            if code_avant and p["code"].lower() == code_avant.lower():
+                idx_sel = i
+
+        if self.pages_filtrees:
+            self.listbox.selection_set(idx_sel)
+            self.listbox.see(idx_sel)
+            self._selectionner_page_par_code(self.pages_filtrees[idx_sel]["code"])
+
+    def _recharger_bd_et_cookies(self, auto=False):
+        self.pages_liste = charger_toutes_pages_bd(DB_PATH)
+        self.page_info, self.artistes = charger_page_et_artistes(self.page_code_actif)
+        self._db_sig = signature_fichier_bd(DB_PATH)
+        self.cookies_db = charger_cookies_json()
+        self._rafraichir_liste_pages(garder_selection=True)
+        self._maj_info_page()
+        nb_nm = self._nb_nom_mention()
+        if auto:
+            print(f"🔄 [AUTO-RELOAD BD] {len(self.artistes)} artistes ({nb_nm} avec nom_mention)")
+            self._maj_statut(f"🔄 BD rechargée auto : {nb_nm} nom_mention actif(s).", "#93c5fd")
+        else:
+            print(f"🔄 [RELOAD MANUEL] {len(self.artistes)} artistes ({nb_nm} avec nom_mention)")
+            self._maj_statut(f"🔄 Rechargé : {len(self.artistes)} artistes ({nb_nm} nom_mention).", "#86efac")
 
     def _nom_affiche_profil_dir(self, profil_dir):
         for d, nom in self.profils:
@@ -302,10 +470,11 @@ class MentionsPagesApp:
                 return eid, info
         return None, None
 
-    def _cookie_page(self, profil_dir):
-        if not self.page_info:
+    def _cookie_page(self, profil_dir, code=None):
+        c = str(code or (self.page_info["code"] if self.page_info else "")).strip()
+        if not c:
             return None
-        ck = (self.cookies_db.get(profil_dir, {}) or {}).get(self.page_info["code"])
+        ck = (self.cookies_db.get(profil_dir, {}) or {}).get(c)
         if isinstance(ck, dict) and str(ck.get("i_user", "")).strip():
             return ck
         return None
@@ -415,6 +584,20 @@ class MentionsPagesApp:
                     msg = str(data.get("msg", "")).strip()
                     if msg:
                         print(f"🧩 [MENTIONS{(':' + pdir) if pdir else ''}] {msg}")
+                    with app._lock:
+                        if app.etape_en_cours and app.etape_en_cours.get("type") == "prepare":
+                            app.etape_en_cours["ts"] = time.time()
+                    self._repondre(200, {"ok": True})
+                    return
+
+                if parsed.path == "/save_followers":
+                    pc = str(data.get("page_code", app.page_code_actif)).strip() or app.page_code_actif
+                    aid = data.get("artiste_id")
+                    nom = str(data.get("nom", "")).strip()
+                    nb = int(data.get("nb_followers", 0) or 0)
+                    if sauver_followers_bd(pc, aid, nom, nb):
+                        print(f"🗄️ [FOLLOWERS SAUVÉ] {nom or ('id=' + str(aid))} → {nb} abonnés dans bm.db")
+                        app.queue_events.put(("reload_bd",))
                     self._repondre(200, {"ok": True})
                     return
 
@@ -467,10 +650,14 @@ class MentionsPagesApp:
             print(f"🌐 Serveur Mentions actif sur http://127.0.0.1:{PORT_SERVER}")
             if self.page_info:
                 print(f"📄 Page cible : [{self.page_info['code']}] {self.page_info['nom']} (ID: {self.page_info['id']})")
-                nb_nm = sum(1 for a in self.artistes if a.get("nom_mention"))
-                print(f"🎤 Artistes chargés : {len(self.artistes)} ({nb_nm} avec nom_mention)")
+                print(f"🎤 Artistes chargés : {len(self.artistes)} ({self._nb_nom_mention()} avec nom_mention)")
+                print(
+                    f"📜 Scroll : max_sans_progres={SCROLL_MAX_SANS_PROGRES} | "
+                    f"limite_globale={SCROLL_LIMITE_GLOBALE} | pas={SCROLL_PAS_PX}px | "
+                    f"delai={SCROLL_DELAI_MS}ms | rebond={SCROLL_DELAI_REBOND_MS}ms"
+                )
             else:
-                print(f"❌ Page '{PAGE_CODE}' introuvable dans {DB_PATH} !")
+                print(f"❌ Page '{self.page_code_actif}' introuvable dans {DB_PATH} !")
         except OSError as e:
             self.http_server = None
             print(f"⚠️ Port {PORT_SERVER} occupé ({e}).")
@@ -489,20 +676,26 @@ class MentionsPagesApp:
             self.lbl_statut.config(text=texte, fg=couleur)
 
     def _maj_info_page(self):
+        if self.btn_lancer and self.btn_lancer.winfo_exists():
+            self.btn_lancer.config(text=f"🔍 Ouvrir [{self.page_code_actif}]")
+        self.root.title(f"Mentions @{self.page_code_actif} — Test sécurisé")
+
         if not self.lbl_info_page or not self.lbl_info_page.winfo_exists():
             return
         if not self.page_info:
-            self.lbl_info_page.config(text=f"❌ Page '{PAGE_CODE}' absente de bm.db", fg="#fca5a5")
+            self.lbl_info_page.config(text=f"❌ Page '{self.page_code_actif}' absente de bm.db", fg="#fca5a5")
             return
         ck = self._cookie_page(self.profil_actif)
+        nb_art = len(self.artistes)
+        nb_nm = self._nb_nom_mention()
         if ck:
             self.lbl_info_page.config(
-                text=f"✓ [{self.page_info['code']}] {self.page_info['nom']}  —  Cookie sauvé ({len(self.artistes)} artistes)",
+                text=f"{ICONE_SAUVE} [{self.page_info['code']}] {self.page_info['nom']} — {nb_art} art. | {nb_nm} nom_mention",
                 fg="#86efac",
             )
         else:
             self.lbl_info_page.config(
-                text=f"⚠ [{self.page_info['code']}] {self.page_info['nom']}  —  Non sauvé (auto-bascule + save)",
+                text=f"{ICONE_NON_SAUVE} [{self.page_info['code']}] {self.page_info['nom']} — {nb_art} art. | {nb_nm} nom_mention (non sauvé)",
                 fg="#fdba74",
             )
 
@@ -530,32 +723,27 @@ class MentionsPagesApp:
             self.action_en_attente = None
             self._maj_statut("❌ Chrome introuvable.", "#fca5a5")
 
-    def _enregistrer_nom_mention_depuis_ui(self):
-        if not self.page_info:
-            return
-        nom_cible = self.artiste_var.get().strip() or self.dernier_artiste_nom
-        aid = None if self.artiste_var.get().strip() else self.dernier_artiste_id
-        nm = self.nom_mention_var.get().strip()
-        ok, msg = sauver_nom_mention_bd(self.page_info["code"], aid, nom_cible, nm)
-        if ok:
-            self.page_info, self.artistes = charger_page_et_artistes(PAGE_CODE)
-            self._maj_statut(f"✓ {msg}", "#86efac")
-            print(f"🗄️ [BD OK] {nom_cible or ('id=' + str(aid))} → {msg}")
-        else:
-            self._maj_statut(f"⚠ {msg}", "#fdba74")
-            print(f"⚠️ [BD KO] {msg}")
+    def _envoyer_prepare_mention(self, ext_id, reapply_only=False):
+        self.page_info, self.artistes = charger_page_et_artistes(self.page_code_actif)
+        self._db_sig = signature_fichier_bd(DB_PATH)
+        self._maj_info_page()
 
-    def _envoyer_prepare_mention(self, ext_id):
-        # Recharge bm.db à chaque scan pour prendre en compte les derniers nom_mention modifiés
-        self.page_info, self.artistes = charger_page_et_artistes(PAGE_CODE)
         token = secrets.token_hex(6)
         payload = {
             "token": token,
             "action": "prepare_mention",
+            "reapply_only": bool(reapply_only),
             "page_code": self.page_info["code"],
             "nom_page": self.page_info["nom"],
-            "artiste_cible": self.artiste_var.get().strip(),
-            "texte_recherche_post": self.filtre_post_var.get().strip(),
+            "artiste_cible": "",
+            "texte_recherche_post": "",
+            "marge_followers_pct": MARGE_FOLLOWERS_PCT,
+            "marge_followers_min": MARGE_FOLLOWERS_MIN,
+            "scroll_max_sans_progres": SCROLL_MAX_SANS_PROGRES,
+            "scroll_limite_globale": SCROLL_LIMITE_GLOBALE,
+            "scroll_pas_px": SCROLL_PAS_PX,
+            "scroll_delai_ms": SCROLL_DELAI_MS,
+            "scroll_delai_rebond_ms": SCROLL_DELAI_REBOND_MS,
             "artistes": self.artistes,
             "sent": False,
             "ts": time.time(),
@@ -563,29 +751,49 @@ class MentionsPagesApp:
         with self._lock:
             self.etape_en_cours = {"ext_id": ext_id, "token": token, "type": "prepare", "ts": time.time()}
             self.cmd_par_ext[ext_id] = payload
-        self._maj_statut("🔍 Recherche du post + tentative mention @artiste...", "#fde047")
-        print("🔍 [ÉTAPE 2] Recherche du prochain post avec @ brut sur bmfr...")
+        if reapply_only:
+            self._maj_statut("🔁 Réapplication de nom_mention dans la modale ouverte...", "#fde047")
+            print("🔁 [REFAIRE MENTION] Réapplication de nom_mention sur la modale ouverte...")
+        else:
+            self._maj_statut(f"🔍 Recherche du post + tentative mention ({self.page_code_actif})...", "#fde047")
+            print(f"🔍 [ÉTAPE 2] Recherche du prochain post avec @ brut sur {self.page_code_actif}...")
 
-    def _scanner_post_suivant_direct(self):
+    def _refaire_mention_modale(self):
         self.pret_validation = False
         self._activer_boutons_validation(False)
         if not self.page_info:
-            self._maj_statut(f"❌ Page '{PAGE_CODE}' introuvable dans bm.db.", "#fca5a5")
             return
         ext_id, _ = self._trouver_ext_pour_profil(self.profil_actif)
         if not ext_id:
             self._maj_statut("⚠ Extension bm-tabs-ext non détectée.", "#fdba74")
             return
         print("\n" + "-" * 50)
-        print("⏭ [POST SUIVANT] Scan direct sur l'onglet bmfr déjà ouvert...")
-        self._envoyer_prepare_mention(ext_id)
+        self._envoyer_prepare_mention(ext_id, reapply_only=True)
 
-    def _lancer_test(self):
+    def _scanner_post_suivant_direct(self):
+        self.pret_validation = False
+        self._activer_boutons_validation(False)
+        if not self.page_info:
+            self._maj_statut(f"❌ Page '{self.page_code_actif}' introuvable dans bm.db.", "#fca5a5")
+            return
+        ext_id, _ = self._trouver_ext_pour_profil(self.profil_actif)
+        if not ext_id:
+            self._maj_statut("⚠ Extension bm-tabs-ext non détectée.", "#fdba74")
+            return
+        print("\n" + "-" * 50)
+        print(f"⏭ [POST SUIVANT] Scan direct sur l'onglet {self.page_code_actif} déjà ouvert...")
+        self._envoyer_prepare_mention(ext_id, reapply_only=False)
+
+    def _lancer_test(self, _=None):
+        pg = self._page_selectionnee()
+        if pg:
+            self._selectionner_page_par_code(pg["code"])
+
         self.pret_validation = False
         self._activer_boutons_validation(False)
 
         if not self.page_info:
-            self._maj_statut(f"❌ Page '{PAGE_CODE}' introuvable dans bm.db.", "#fca5a5")
+            self._maj_statut(f"❌ Page '{self.page_code_actif}' introuvable dans bm.db.", "#fca5a5")
             return
 
         ext_id, _ = self._trouver_ext_pour_profil(self.profil_actif)
@@ -626,6 +834,7 @@ class MentionsPagesApp:
                 "page_id": self.page_info["id"],
                 "cookie": ck,
                 "target_url": target_url,
+                "ecraser_onglet": bool(self.ecraser_var.get()),
                 "sent": False,
                 "ts": time.time(),
             }
@@ -641,7 +850,13 @@ class MentionsPagesApp:
         token = secrets.token_hex(6)
         with self._lock:
             self.etape_en_cours = {"ext_id": ext_id, "token": token, "type": "save", "ts": time.time()}
-            self.cmd_par_ext[ext_id] = {"token": token, "action": "save_edit", "sent": False, "ts": time.time()}
+            self.cmd_par_ext[ext_id] = {
+                "token": token,
+                "action": "save_edit",
+                "liker_apres": bool(self.liker_var.get()),
+                "sent": False,
+                "ts": time.time(),
+            }
         self._activer_boutons_validation(False)
         self._maj_statut("⏳ Enregistrement de la publication...", "#fde047")
 
@@ -658,6 +873,7 @@ class MentionsPagesApp:
         self._maj_statut("✗ Annulation demandée...", "#d4d4d8")
 
     def _boucle_events(self):
+        besoin_refresh_liste = False
         while True:
             try:
                 ev = self.queue_events.get_nowait()
@@ -665,7 +881,12 @@ class MentionsPagesApp:
                 break
 
             kind = ev[0]
-            if kind == "bound":
+            if kind == "reload_bd":
+                self.page_info, self.artistes = charger_page_et_artistes(self.page_code_actif)
+                self._db_sig = signature_fichier_bd(DB_PATH)
+                self._maj_info_page()
+
+            elif kind == "bound":
                 _, pdir = ev
                 if self.action_en_attente and self.action_en_attente["profil_dir"].lower() == pdir.lower():
                     self.action_en_attente = None
@@ -692,18 +913,16 @@ class MentionsPagesApp:
                     if action == "auto_bascule" and i_user:
                         self._sauver_cookie_page(self.profil_actif, c_user, i_user, meta)
                         self._maj_info_page()
+                        besoin_refresh_liste = True
                     if ext_id:
                         self.etape_en_cours = None
-                        print(f"✓ [ÉTAPE 1 OK] Basculé sur [{self.page_info['code']}] → attente 2s avant scan...")
-                        self._maj_statut("⏳ Attente affichage du fil bmfr...", "#fde047")
-                        self.root.after(2000, lambda eid=ext_id: self._envoyer_prepare_mention(eid))
+                        code_act = self.page_info["code"] if self.page_info else self.page_code_actif
+                        print(f"✓ [ÉTAPE 1 OK] Basculé sur [{code_act}] → attente 2s avant scan...")
+                        self._maj_statut(f"⏳ Attente affichage du fil {code_act}...", "#fde047")
+                        self.root.after(2000, lambda eid=ext_id: self._envoyer_prepare_mention(eid, False))
 
                 elif action == "prepare_mention":
                     self.etape_en_cours = None
-                    if data.get("cible"):
-                        self.dernier_artiste_id = data.get("artiste_id")
-                        self.dernier_artiste_nom = str(data.get("cible", "")).strip()
-                        self.nom_mention_var.set(str(data.get("nom_mention", "")).strip())
                     if suggestions:
                         print("📋 Suggestions @ reçues :")
                         for s in suggestions:
@@ -716,9 +935,9 @@ class MentionsPagesApp:
                     elif ok and status == "ready_to_validate":
                         self.pret_validation = True
                         self._activer_boutons_validation(True)
-                        self._maj_statut("👀 Vérifie dans Chrome, puis Valider ou Annuler !", "#86efac")
+                        self._maj_statut("👀 Vérifie dans Chrome, puis Valider ou Refaire mention !", "#86efac")
                         print("👀 [PRÊT POUR VALIDATION] " + message)
-                        print("👉 Ne clique PAS sur Enregistrer si ce n'est pas bleu/cliquable. Colle-moi juste la console.")
+                        print("👉 Vérifie dans Chrome puis clique '✓ Valider & Enregistrer' (ou '🔁 Refaire mention' après modif BD).")
                     else:
                         self.pret_validation = False
                         self._activer_boutons_validation(False)
@@ -730,7 +949,7 @@ class MentionsPagesApp:
                     self.pret_validation = False
                     self._activer_boutons_validation(False)
                     if ok:
-                        self._maj_statut("✓ Enregistré ! Vérifie le bleu, puis 'Post suivant'.", "#86efac")
+                        self._maj_statut(f"✓ {message} — clique 'Post suivant'.", "#86efac")
                         print("✓ [ENREGISTRÉ] " + message)
                     else:
                         self._maj_statut(f"⚠ Erreur sauvegarde : {raccourcir(message, 38)}", "#fdba74")
@@ -742,11 +961,18 @@ class MentionsPagesApp:
                     print("✗ [ANNULÉ] " + message)
 
         now = time.time()
+
+        if AUTO_RELOAD_BD == 1 and (now - self._dernier_check_bd) >= DELAI_CHECK_BD_SEC:
+            self._dernier_check_bd = now
+            sig = signature_fichier_bd(DB_PATH)
+            if sig != self._db_sig:
+                self._recharger_bd_et_cookies(auto=True)
+
         if self.action_en_attente and (now - self.action_en_attente["ts"]) > DELAI_TIMEOUT_BIND_SEC:
             pdir = self.action_en_attente["profil_dir"]
             self.action_en_attente = None
-            self._maj_statut(f"🛑 Extension bm-tabs-ext v1.7 absente sur '{pdir}' !", "#fca5a5")
-            print(f"🛑 [ARRÊT EXTENSION] Recharge bm-tabs-ext v1.7 dans chrome://extensions ({pdir}).")
+            self._maj_statut(f"🛑 Extension bm-tabs-ext absente sur '{pdir}' !", "#fca5a5")
+            print(f"🛑 [ARRÊT EXTENSION] Recharge bm-tabs-ext dans chrome://extensions ({pdir}).")
 
         if self.etape_en_cours and (now - self.etape_en_cours["ts"]) > DELAI_TIMEOUT_ACTION_SEC:
             typ = self.etape_en_cours.get("type", "")
@@ -754,7 +980,7 @@ class MentionsPagesApp:
             self._maj_statut(f"⚠ Timeout étape '{typ}' — rien n'a été enregistré.", "#fdba74")
             print(f"⚠️ [TIMEOUT] étape={typ} — arrêt propre sans insister.")
 
-        ext_id, _ = self._trouver_ext_pour_profil(self.profil_actif)
+        ext_id, ext_info = self._trouver_ext_pour_profil(self.profil_actif)
         est_pret = ext_id is not None
         if self.lbl_badge_ext and self.lbl_badge_ext.winfo_exists() and est_pret != self.ext_etait_actif:
             self.ext_etait_actif = est_pret
@@ -763,13 +989,21 @@ class MentionsPagesApp:
             else:
                 self.lbl_badge_ext.config(text="⚪ EXT", fg="#d4d4d8", bg="#3f3f46")
 
+        i_user_live = str((ext_info or {}).get("i_user", "")).strip()
+        if i_user_live != self.i_user_affiche:
+            self.i_user_affiche = i_user_live
+            besoin_refresh_liste = True
+
+        if besoin_refresh_liste:
+            self._rafraichir_liste_pages(garder_selection=True)
+
         self.root.after(200, self._boucle_events)
 
     def _placer_fenetre(self):
         self.root.update_idletasks()
         w = LARGEUR_POPUP
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        h = min(self.root.winfo_reqheight(), max(300, sh - 120))
+        h = min(self.root.winfo_reqheight(), max(280, sh - 120))
         self.root.geometry(
             f"{w}x{h}+{20 if POSITION_BAS_GAUCHE == 1 else max(10, sw - w - 25)}+{max(10, sh - h - 90)}"
         )
@@ -779,7 +1013,11 @@ class MentionsPagesApp:
             w.destroy()
 
     def _ouvrir_profil_selecteur(self):
+        self.root.unbind("<Return>")
+        self.root.unbind("<KP_Enter>")
+        self.root.unbind("<Escape>")
         self._vider()
+        self.root.title("Choisir le profil Chrome")
         tk.Label(
             self.root, text="👤 Choisis le profil Chrome :", bg="#18181b", fg="#f4f4f5",
             font=("Segoe UI", 10, "bold"), anchor="w",
@@ -792,9 +1030,14 @@ class MentionsPagesApp:
         lb.pack(fill="x", padx=12, pady=(0, 8))
         idx_actif = 0
         for i, (dossier, nom) in enumerate(self.profils):
-            if dossier.lower() == self.profil_actif.lower():
+            est_actif = dossier.lower() == self.profil_actif.lower()
+            if est_actif:
                 idx_actif = i
-            lb.insert(tk.END, f"{dossier} — {nom}")
+            nb_ck = self._nb_cookies_sauves(dossier)
+            lb.insert(
+                tk.END,
+                f"{dossier} — {nom}  ({nb_ck} cookies){'  <-- ACTIF' if est_actif else ''}",
+            )
         if self.profils:
             lb.selection_set(idx_actif)
             lb.see(idx_actif)
@@ -805,6 +1048,7 @@ class MentionsPagesApp:
             if sel:
                 self.profil_actif = self.profils[sel[0]][0]
                 self.ext_etait_actif = None
+                self.i_user_affiche = None
             self._afficher_vue_principale()
 
         lb.bind("<Double-Button-1>", valider)
@@ -812,6 +1056,9 @@ class MentionsPagesApp:
         fb.pack(fill="x", padx=12, pady=(0, 10))
         tk.Button(fb, text="Choisir", command=valider, bg="#16a34a", fg="white", relief="flat", padx=10, pady=4, font=("Segoe UI", 9, "bold")).pack(side="left")
         tk.Button(fb, text="Retour", command=self._afficher_vue_principale, bg="#3f3f46", fg="white", relief="flat", padx=10, pady=4, font=("Segoe UI", 9)).pack(side="right")
+        self.root.bind("<Return>", valider)
+        self.root.bind("<KP_Enter>", valider)
+        self.root.bind("<Escape>", lambda e: self._afficher_vue_principale())
         self._placer_fenetre()
 
     def _nom_profil_affiche(self):
@@ -821,9 +1068,13 @@ class MentionsPagesApp:
         return self.profil_actif
 
     def _afficher_vue_principale(self):
+        self.root.unbind("<Return>")
+        self.root.unbind("<KP_Enter>")
+        self.root.unbind("<Escape>")
         self._vider()
-        self.root.title(f"Mentions @{PAGE_CODE} — Test sécurisé")
+        self.root.title(f"Mentions @{self.page_code_actif} — Test sécurisé")
 
+        # Barre supérieure : profil + badge EXT + rafraîchir
         f_top = tk.Frame(self.root, bg="#18181b")
         f_top.pack(fill="x", padx=12, pady=(8, 4))
 
@@ -838,53 +1089,81 @@ class MentionsPagesApp:
             f_top, text="⚪ EXT", bg="#3f3f46", fg="#d4d4d8",
             padx=7, pady=3, font=("Segoe UI", 8, "bold"),
         )
-        self.lbl_badge_ext.pack(side="right")
+        self.lbl_badge_ext.pack(side="left", padx=(0, 4))
 
+        tk.Button(
+            f_top, text="🔄",
+            command=lambda: self._recharger_bd_et_cookies(auto=False),
+            bg="#2563eb", fg="white", relief="flat", padx=8, pady=3,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="right")
+
+        # Infos page active
         self.lbl_info_page = tk.Label(
             self.root, text="", bg="#18181b", fg="#93c5fd",
             font=("Segoe UI", 9, "bold"), anchor="w",
         )
-        self.lbl_info_page.pack(fill="x", padx=12, pady=(2, 6))
-        self._maj_info_page()
+        self.lbl_info_page.pack(fill="x", padx=12, pady=(2, 2))
 
-        tk.Label(
-            self.root, text="Artiste cible (optionnel — vide = auto) :",
-            bg="#18181b", fg="#d4d4d8", font=("Segoe UI", 8), anchor="w",
-        ).pack(fill="x", padx=12)
-        tk.Entry(
-            self.root, textvariable=self.artiste_var, bg="#27272a", fg="#f4f4f5",
+        # Champ de filtre (comme gerer-pages.py)
+        entry_filtre = tk.Entry(
+            self.root, textvariable=self.filtre_page_var, bg="#27272a", fg="#f4f4f5",
             insertbackground="#f4f4f5", relief="flat", font=("Segoe UI", 9),
-        ).pack(fill="x", padx=12, pady=(2, 5), ipady=3)
+        )
+        entry_filtre.pack(fill="x", padx=12, pady=(0, 4), ipady=3)
+        entry_filtre.bind("<KeyRelease>", lambda e: self._rafraichir_liste_pages(garder_selection=False))
 
-        tk.Label(
-            self.root, text="Nom court à garder en bleu (nom_mention, ex: Sarah Choisy) :",
-            bg="#18181b", fg="#d4d4d8", font=("Segoe UI", 8), anchor="w",
-        ).pack(fill="x", padx=12)
-        f_nm = tk.Frame(self.root, bg="#18181b")
-        f_nm.pack(fill="x", padx=12, pady=(2, 5))
-        tk.Entry(
-            f_nm, textvariable=self.nom_mention_var, bg="#27272a", fg="#f4f4f5",
-            insertbackground="#f4f4f5", relief="flat", font=("Segoe UI", 9),
-        ).pack(side="left", fill="x", expand=True, padx=(0, 4), ipady=3)
-        tk.Button(
-            f_nm, text="💾 BD", command=self._enregistrer_nom_mention_depuis_ui,
-            bg="#4f46e5", fg="white", relief="flat", padx=9, pady=3, font=("Segoe UI", 8, "bold"),
-        ).pack(side="right")
+        # Liste scrollable des pages (comme gerer-pages.py)
+        f_list = tk.Frame(self.root, bg="#18181b")
+        f_list.pack(fill="both", expand=True, padx=12, pady=(0, 4))
 
-        tk.Label(
-            self.root, text="Extrait du post à cibler (optionnel — vide = 1er post sans mention) :",
-            bg="#18181b", fg="#d4d4d8", font=("Segoe UI", 8), anchor="w",
-        ).pack(fill="x", padx=12)
-        tk.Entry(
-            self.root, textvariable=self.filtre_post_var, bg="#27272a", fg="#f4f4f5",
-            insertbackground="#f4f4f5", relief="flat", font=("Segoe UI", 9),
-        ).pack(fill="x", padx=12, pady=(2, 8), ipady=3)
+        scrollbar = tk.Scrollbar(f_list, orient="vertical")
+        self.listbox = tk.Listbox(
+            f_list, bg="#202024", fg="#f4f4f5", selectbackground="#2563eb",
+            font=("Segoe UI", 9), relief="flat",
+            height=min(10, len(self.pages_liste) or 4),
+            yscrollcommand=scrollbar.set, activestyle="none",
+        )
+        scrollbar.config(command=self.listbox.yview)
+        scrollbar.pack(side="right", fill="y")
+        self.listbox.pack(side="left", fill="both", expand=True)
+
+        self._rafraichir_liste_pages(garder_selection=False)
+
+        def sur_select(_=None):
+            pg = self._page_selectionnee()
+            if pg:
+                self._selectionner_page_par_code(pg["code"])
+
+        self.listbox.bind("<<ListboxSelect>>", sur_select)
+        self.listbox.bind("<Double-Button-1>", self._lancer_test)
+        self.root.bind("<Return>", self._lancer_test)
+        self.root.bind("<KP_Enter>", self._lancer_test)
+
+        # Cases à cocher : Écraser l'onglet ouvert + Auto-like
+        tk.Checkbutton(
+            self.root,
+            text="Écraser l'onglet ouvert (décoché = nouvel onglet)",
+            variable=self.ecraser_var,
+            bg="#18181b", fg="#d4d4d8", selectcolor="#27272a",
+            activebackground="#18181b", activeforeground="#f4f4f5",
+            font=("Segoe UI", 8), anchor="w",
+        ).pack(fill="x", padx=12, pady=(0, 2))
+
+        tk.Checkbutton(
+            self.root,
+            text="👍 Liker automatiquement le post après Enregistrer (si pas déjà liké)",
+            variable=self.liker_var,
+            bg="#18181b", fg="#d4d4d8", selectcolor="#27272a",
+            activebackground="#18181b", activeforeground="#f4f4f5",
+            font=("Segoe UI", 8), anchor="w",
+        ).pack(fill="x", padx=12, pady=(0, 6))
 
         f_lancer = tk.Frame(self.root, bg="#18181b")
-        f_lancer.pack(fill="x", padx=12, pady=(0, 6))
+        f_lancer.pack(fill="x", padx=12, pady=(0, 5))
 
         self.btn_lancer = tk.Button(
-            f_lancer, text=f"🔍 Ouvrir [{PAGE_CODE}] + Tester",
+            f_lancer, text=f"🔍 Ouvrir [{self.page_code_actif}]",
             command=self._lancer_test, bg="#2563eb", fg="white",
             relief="flat", padx=8, pady=7, font=("Segoe UI", 9, "bold"),
         )
@@ -893,6 +1172,12 @@ class MentionsPagesApp:
         tk.Button(
             f_lancer, text="⏭ Post suivant",
             command=self._scanner_post_suivant_direct, bg="#3f3f46", fg="#f4f4f5",
+            relief="flat", padx=8, pady=7, font=("Segoe UI", 9, "bold"),
+        ).pack(side="left", fill="x", expand=True, padx=(0, 4))
+
+        tk.Button(
+            f_lancer, text="🔁 Refaire mention",
+            command=self._refaire_mention_modale, bg="#4f46e5", fg="white",
             relief="flat", padx=8, pady=7, font=("Segoe UI", 9, "bold"),
         ).pack(side="right")
 
@@ -921,7 +1206,10 @@ class MentionsPagesApp:
         )
         self.lbl_statut.pack(fill="x", padx=12, pady=(0, 8))
 
+        self._maj_info_page()
         self._placer_fenetre()
+        if self.pages_filtrees:
+            self.listbox.focus_set()
 
     def _quitter(self):
         if self.http_server is not None:

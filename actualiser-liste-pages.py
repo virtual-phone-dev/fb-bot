@@ -7,6 +7,9 @@ FICHIER_LISTE = "liste-pages-mode-parallele.txt"
 
 simulation = 0                   # 1 = aperçu console sans modifier le fichier | 0 = écrit vraiment le fichier
 
+# --- Remise à 0 rapide de TOUT le fichier ---
+tout_mettre_a_zero = 0           # 1 = met TOUTES les pages du fichier à 0 (lentes + absentes de bm.db incluses) | 0 = mode normal
+
 # Pages lentes (toujours placées TOUT EN HAUT du fichier, dans cet ordre)
 PAGES_LENTES = ["bmfr"]          # tu peux en ajouter plusieurs, ex: ["bmfr", "bmcd", "tmfr"]
 
@@ -24,8 +27,8 @@ afficher_commentaires_groupes = 0  # 0 = style exactement comme ton fichier (san
 # changer_valeur = 1 : applique les règles ci-dessous
 changer_valeur = 1
 
-langue = "p_en"                  # ex: "phrases" (fr), "p_pt" (pt), "p_mg" (mg) | "TOUTES" = toutes les langues
-marque = "bm"                    # ex: "bm", "tm", "autres" | "TOUTES" = toutes les marques
+langue = "phrases"                  # ex: "phrases" (fr), "p_pt" (pt), "p_mg" (mg) | "TOUTES" = toutes les langues
+marque = "tm"                    # ex: "bm", "tm", "autres" | "TOUTES" = toutes les marques
 mettre = 1                       # 1 ou 0
 # ======================================================
 
@@ -142,6 +145,7 @@ def afficher_bilan_changer_zero(nouvelles_pages):
 def main():
     for nom_var, val in (
         ("simulation", simulation),
+        ("tout_mettre_a_zero", tout_mettre_a_zero),
         ("VALEUR_NOUVELLES_PAGES", VALEUR_NOUVELLES_PAGES),
         ("garder_pages_absentes_bd", garder_pages_absentes_bd),
         ("afficher_commentaires_groupes", afficher_commentaires_groupes),
@@ -179,7 +183,7 @@ def main():
         if cl in valeurs_existantes:
             val = valeurs_existantes[cl]
         else:
-            val = VALEUR_NOUVELLES_PAGES
+            val = 0 if tout_mettre_a_zero == 1 else VALEUR_NOUVELLES_PAGES
             nouvelles_pages.append((code, tbl, val))
         infos_par_code[cl] = {
             "code": code,
@@ -195,10 +199,24 @@ def main():
         if cl not in infos_par_code:
             absentes_bd.append((cl, val))
 
-    # Applique le changement de valeur UNIQUEMENT si changer_valeur == 1
+    # Applique la remise à 0 globale OU le changement ciblé
     modifiees = []
     alertes_filtre = []
-    if changer_valeur == 1:
+    if tout_mettre_a_zero == 1:
+        for cl, info in infos_par_code.items():
+            ancienne = info["valeur"]
+            if ancienne != 0:
+                info["valeur"] = 0
+                modifiees.append((info["code"], info["table"], ancienne, 0))
+        if garder_pages_absentes_bd == 1:
+            absentes_maj = []
+            for cl, anc in absentes_bd:
+                if anc != 0:
+                    modifiees.append((cl, "absente_bd", anc, 0))
+                absentes_maj.append((cl, 0))
+                valeurs_existantes[cl] = 0
+            absentes_bd = absentes_maj
+    elif changer_valeur == 1:
         marques_dispo = {info["marque"].lower() for info in infos_par_code.values()}
         tables_dispo = {info["table"].lower() for info in infos_par_code.values()}
         mrq_low = (marque or "").strip().lower()
@@ -290,7 +308,15 @@ def main():
     else:
         print("✅ Aucune nouvelle page à ajouter.")
 
-    if changer_valeur == 1:
+    if tout_mettre_a_zero == 1:
+        print("🧹 Remise à 0 globale : TOUTES les pages du fichier mises à 0 (lentes + absentes de bm.db incluses).")
+        if modifiees:
+            print(f"   {len(modifiees)} page(s) modifiée(s) :")
+            for code, tbl, anc, nvl in modifiees:
+                print(f"   • {code} [{tbl}] : {anc} → {nvl}")
+        else:
+            print("   ℹ️ Toutes les pages étaient déjà à 0.")
+    elif changer_valeur == 1:
         print(
             f"⚡ Changement : marque={marque} | langue={langue} "
             f"→ mettre={mettre} (lentes incluses : {'OUI' if inclure_lentes == 1 else 'NON'})"
@@ -317,13 +343,13 @@ def main():
 
     if simulation == 1:
         print("🧪 [SIMULATION] Fichier non modifié. Mets simulation = 0 pour appliquer.")
-        if changer_valeur == 0:
+        if tout_mettre_a_zero == 0 and changer_valeur == 0:
             afficher_bilan_changer_zero(nouvelles_pages)
         return
 
     ecrire_fichier_atomique(FICHIER_LISTE, contenu_final)
     print(f"✅ '{FICHIER_LISTE}' mis à jour avec succès !")
-    if changer_valeur == 0:
+    if tout_mettre_a_zero == 0 and changer_valeur == 0:
         afficher_bilan_changer_zero(nouvelles_pages)
 
 

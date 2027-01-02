@@ -2,14 +2,15 @@
 {
   "manifest_version": 3,
   "name": "Blue Music - Compteur Exact & Clic Rapide",
-  "version": "1.7",
-  "description": "Compteur exact d'onglets (8767) + détection reels (8766) + bascule cookies/pages (8768) + test mentions @artiste (8769)",
+  "version": "1.8",
+  "description": "Compteur exact d'onglets (8767) + détection reels (8766) + bascule cookies/pages (8768) + test mentions @artiste (8769) + filtre bio artistes (8770)",
   "permissions": ["tabs", "storage", "scripting", "cookies"],
   "host_permissions": [
     "http://127.0.0.1:8767/*",
     "http://127.0.0.1:8766/*",
     "http://127.0.0.1:8768/*",
     "http://127.0.0.1:8769/*",
+    "http://127.0.0.1:8770/*",
     "https://*.facebook.com/*"
   ],
   "background": {
